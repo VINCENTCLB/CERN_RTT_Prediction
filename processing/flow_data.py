@@ -8,9 +8,11 @@ class FlowData:
         self.path = root / "student_dataset" / "flows.parquet"
         self.splits = json.loads((root / "student_dataset" / "splits.json").read_text())
         self.con = duckdb.connect()
-        # DuckDB uses UTC when it extracts hours and weekdays.
+
+        # uses UTC when it extracts hours and weekdays
         self.con.execute("SET TimeZone='UTC'")
-        # The view reads Parquet rows when a query needs them.
+
+        # read parquet rows when a query needs it
         self.con.execute(f"CREATE VIEW flows AS SELECT * FROM read_parquet('{self.path.as_posix()}')")
 
     def query(self, sql):
@@ -25,7 +27,8 @@ class FlowData:
     def split_label(self):
         train_end = self.splits["train_end_inclusive"]
         val_end = self.splits["validation_end_inclusive"]
-        # Parse offsets so equal UTC times get the same split.
+
+        # parse offsets so equal UTC times get the same split
         return (
             f"CASE WHEN cast(flow_start AS TIMESTAMPTZ) <= TIMESTAMPTZ '{train_end}' THEN 'train' "
             f"WHEN cast(flow_start AS TIMESTAMPTZ) <= TIMESTAMPTZ '{val_end}' THEN 'validation' "

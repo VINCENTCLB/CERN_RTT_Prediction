@@ -10,7 +10,8 @@ class FeatureBuilder:
         self.data = FlowData(root)
 
     def build(self):
-        # Make prefixes once per address instead of once per flow.
+
+        # prefixes once per address instead of once per flow
         addresses = self.data.query("""
             SELECT DISTINCT ip FROM (
                 SELECT "meta.src_ip" AS ip FROM flows
@@ -19,14 +20,15 @@ class FeatureBuilder:
             ) WHERE ip IS NOT NULL
         """)["ip"].tolist()
         lookup = IpPrefixes().table(addresses)
-        # DuckDB can join this table without saving another file.
+
+        # DuckDB can join this table without saving another file
         self.data.con.register("ip_lookup", lookup)
 
         output = self.root / "data" / "features.parquet"
         output.parent.mkdir(exist_ok=True)
         split = self.data.split_label()
-        # Keep the target as a label and leave out end-event fields.
-        # COPY writes all rows without building a full pandas table.
+        
+        # keep target laval but exclude the end of event label
         self.data.con.execute(f"""
             COPY (
                 SELECT
