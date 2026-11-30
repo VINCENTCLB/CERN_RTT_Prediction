@@ -68,11 +68,3 @@ Keep the generated data, preprocessing state, checkpoints and site/application a
 `processing/tiny_jepa.py` tokenizes individual numerical and categorical fields. A context encoder sees unmasked tokens; a predictor estimates the masked target embeddings, produced by a target encoder updated by exponential moving average. A frozen context encoder and a small trained regression head then predict delta RTT. The model does not reproduce T-JEPA's full architecture and includes no explicit anti-collapse regularizer. The logged embedding standard deviation is only one rough diagnostic and cannot rule out partial collapse.
 
 `results.json` records SSL training diagnostics and validation MAE and RMSE for zero predicted change, the training-median delta and the frozen-model probe. A run on this small capped scan-order sample with limited training is an integration check, not evidence of generalization or model superiority. Evaluate meaningful comparisons across representative samples and multiple seeds. Physical RTT units remain unverified, and the test partition is reserved for later evaluation.
-
-## Choices for group discussion
-
-1. Confirm prediction-time availability of start RTT and each metadata field, and agree on end-time cutoff versus actual label arrival.
-2. Compare IP prefix, site/ASN and port representations, including unseen endpoints, without inferring client/server roles from endpoint orientation.
-3. Review missing-value handling, transformations, categorical vocabulary size, and whether dependent tokens should be masked together.
-4. Produce a reproducible, representative sampling plan and extend the exact-zero final RTT audit by site and application to the full eligible release when appropriate.
-5. Compare against start-RTT persistence, training-median delta and stronger raw-feature supervised baselines on the same chronological splits, across seeds and relevant site/application groups. Reserve the test partition for final evaluation.
