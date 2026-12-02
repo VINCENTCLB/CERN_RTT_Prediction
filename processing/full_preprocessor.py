@@ -1,0 +1,130 @@
+import json
+from pathlib import Path
+
+import duckdb
+import numpy as np
+import pandas as pd
+
+
+class FullPreprocessor:
+    def __init__(self):
+        self.numeric_columns = [
+            "signed_log_start_rtt", "utc_hour_sin", "utc_hour_cos",
+            "utc_weekday_sin", "utc_weekday_cos", "src_port_log",
+            "dst_port_log", "start_rtt_missing",
+        ]
+        self.category_columns = [
+            "src_broad", "src_medium", "src_narrow",
+            "dst_broad", "dst_medium", "dst_narrow",
+            "meta.cric.src.name", "meta.cric.dst.name",
+            "meta.cric.src.asn", "meta.cric.dst.asn",
+            "meta.application", "meta.experiment_name",
+            "meta.activity_id", "meta.ip_version", "meta.syslog.hostname",
+        ]
+        self.medians = []
+        self.scales = []
+        self.vocabularies = {}
+
+    def fit(self, path):
+        expressions = [
+            "sign(start_rtt) * ln(1 + abs(start_rtt))",
+            "sin(2 * pi() * hour_utc / 24)",
+            "cos(2 * pi() * hour_utc / 24)",
+            "sin(2 * pi() * day_of_week_utc / 7)",
+            "cos(2 * pi() * day_of_week_utc / 7)",
+            'ln(1 + "meta.src_port")',
+            'ln(1 + "meta.dst_port")',
+        ]
+        source = f"read_parquet('{Path(path).as_posix()}')"
+        aggregates = []
+        for expression in expressions:
+            aggregates.append(f"approx_quantile({expression}, [0.25, 0.5, 0.75])")
+        aggregates.append("approx_quantile(delta_rtt, [0.25, 0.5, 0.75])")
+        connection = duckdb.connect()
+        row = connection.execute(
+            f"SELECT {', '.join(aggregates)} FROM {source} WHERE split = 'train'"
+        ).fetchone()
+        for quartiles in row[:-1]:
+            median = float(quartiles[1])
+            scale = float(quartiles[2] - quartiles[0])
+            self.medians.append(median)
+            self.scales.append(scale if scale >= 1e-8 else 1.0)
+        self.medians.append(0.0)
+        self.scales.append(1.0)
+        target_quartiles = row[-1]
+        self.target_center = float(target_quartiles[1])
+        target_scale = float(target_quartiles[2] - target_quartiles[0])
+        self.target_scale = target_scale if target_scale >= 1e-8 else 1.0
+
+        for column in self.category_columns:
+            name = f'"{column}"'
+            rows = connection.execute(
+                f"SELECT DISTINCT {name} FROM {source} "
+                f"WHERE split = 'train' AND {name} IS NOT NULL ORDER BY {name}"
+            ).fetchall()
+            vocabulary = {}
+            for index, item in enumerate(rows, start=2):
+                vocabulary[str(item[0])] = index
+            self.vocabularies[column] = vocabulary
+        connection.close()
+
+    def transform(self, frame):
+        rtt = frame["start_rtt"].to_numpy(dtype=float)
+        hour = frame["hour_utc"].to_numpy(dtype=float)
+        weekday = frame["day_of_week_utc"].to_numpy(dtype=float)
+        src_port = frame["meta.src_port"].to_numpy(dtype=float)
+        dst_port = frame["meta.dst_port"].to_numpy(dtype=float)
+        missing_rtt = ~np.isfinite(rtt)
+        numbers = np.column_stack((
+            np.sign(rtt) * np.log1p(np.abs(rtt)),
+            np.sin(2 * np.pi * hour / 24), np.cos(2 * np.pi * hour / 24),
+            np.sin(2 * np.pi * weekday / 7), np.cos(2 * np.pi * weekday / 7),
+            np.log1p(src_port), np.log1p(dst_port), missing_rtt.astype(float),
+        ))
+        for index in range(len(self.numeric_columns)):
+            values = numbers[:, index]
+            values[~np.isfinite(values)] = self.medians[index]
+            numbers[:, index] = (values - self.medians[index]) / self.scales[index]
+
+        categories = np.empty((len(frame), len(self.category_columns)), dtype=np.int64)
+        for index, column in enumerate(self.category_columns):
+            source = frame[column]
+            if column in ("meta.cric.src.asn", "meta.cric.dst.asn",
+                          "meta.activity_id", "meta.ip_version"):
+                source = source.astype("Int64")
+            values = source.astype("string").map(self.vocabularies[column]).fillna(1)
+            categories[:, index] = values.to_numpy(dtype=np.int64)
+            categories[frame[column].isna().to_numpy(), index] = 0
+        return numbers.astype(np.float32), categories
+
+    def save(self, path):
+        state = {
+            "numeric_columns": self.numeric_columns,
+            "category_columns": self.category_columns,
+            "medians": self.medians,
+            "scales": self.scales,
+            "vocabularies": self.vocabularies,
+            "target_center": self.target_center,
+            "target_scale": self.target_scale,
+        }
+        Path(path).write_text(json.dumps(state), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path):
+        state = json.loads(Path(path).read_text(encoding="utf-8"))
+        result = cls()
+        if (state["numeric_columns"] != result.numeric_columns
+                or state["category_columns"] != result.category_columns):
+            raise ValueError("Preprocessing feature order does not match this code")
+        result.medians = state["medians"]
+        result.scales = state["scales"]
+        result.vocabularies = state["vocabularies"]
+        result.target_center = state["target_center"]
+        result.target_scale = state["target_scale"]
+        return result
+
+    def category_sizes(self):
+        sizes = []
+        for column in self.category_columns:
+            sizes.append(len(self.vocabularies[column]) + 2)
+        return sizes

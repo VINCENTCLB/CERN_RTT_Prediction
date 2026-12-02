@@ -1,0 +1,133 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from prepare_full_data import FullDataPreparation
+from processing.full_batches import LabeledBatches
+from processing.full_preprocessor import FullPreprocessor
+from train_mlp import FullMlpRun
+
+
+def flow(name, start, end, end_rtt, application="known", source="192.0.2.10"):
+    return {
+        "flow_id": name, "flow_start": start, "flow_end": end,
+        "start_rtt": 4.0, "end_rtt": end_rtt, "delta_rtt": end_rtt - 4.0,
+        "meta.src_ip": source, "meta.dst_ip": "2001:db8::1",
+        "meta.src_port": 1000, "meta.dst_port": 1094,
+        "meta.cric.src.name": None, "meta.cric.dst.name": "site",
+        "meta.cric.src.asn": None, "meta.cric.dst.asn": 123,
+        "meta.application": application, "meta.experiment_name": "cms",
+        "meta.activity_id": 1, "meta.ip_version": 4,
+        "meta.syslog.hostname": "host",
+    }
+
+
+class FullMlpTests(unittest.TestCase):
+    def test_full_preparation_and_resume(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = root / "student_dataset"
+            dataset.mkdir()
+            rows = [
+                flow("a", "2026-01-01T12:00:00Z", "2026-01-01T13:00:00Z", 5),
+                flow("b", "2026-01-01T14:00:00Z", "2026-01-01T15:00:00Z", 0),
+                flow("c", "2026-01-01T16:00:00Z", "2026-01-03T13:00:00Z", 5),
+                flow("d", "2026-01-01T18:00:00Z", "2026-01-01T19:00:00Z", 2, None),
+                flow("e", "2026-01-03T12:00:00Z", "2026-01-03T13:00:00Z", 6,
+                     "new", "203.0.113.1"),
+                flow("f", "2026-01-03T14:00:00Z", "2026-01-05T13:00:00Z", 6),
+                flow("g", "2026-01-05T12:00:00Z", "2026-01-07T13:00:00Z", 7,
+                     "new", "203.0.113.1"),
+                flow("h", "2026-01-05T14:00:00Z", "2026-01-05T15:00:00Z", 0),
+            ]
+            pq.write_table(pa.Table.from_pylist(rows), dataset / "flows.parquet")
+            splits = {
+                "train_end_inclusive": "2026-01-02T00:00:00Z",
+                "validation_end_inclusive": "2026-01-04T00:00:00Z",
+            }
+            (dataset / "splits.json").write_text(json.dumps(splits))
+            prepared = root / "prepared"
+            FullDataPreparation(dataset, prepared).run()
+            summary = json.loads((prepared / "preparation.json").read_text())
+            self.assertEqual(summary["counts"], {"train": 2, "validation": 1, "test": 1})
+
+            preprocessor = FullPreprocessor.load(prepared / "preprocessor.json")
+            self.assertNotIn("new", preprocessor.vocabularies["meta.application"])
+            train = LabeledBatches(prepared, "train", 8, preprocessor.category_sizes())
+            validation = LabeledBatches(prepared, "validation", 8, preprocessor.category_sizes())
+            x_num, x_cat, y = next(train.batches(2))
+            self.assertTrue(np.isfinite(x_num.numpy()).all())
+            self.assertEqual(sorted(y.tolist()), [-2.0, 1.0])
+            app = preprocessor.category_columns.index("meta.application")
+            self.assertEqual(sorted(x_cat[:, app].tolist()), [0, 2])
+            _, val_cat, _ = next(validation.batches(2))
+            self.assertEqual(val_cat[0, app], 1)
+            prefix = preprocessor.category_columns.index("src_broad")
+            self.assertEqual(val_cat[0, prefix], 1)
+            train.close()
+            validation.close()
+
+            output = root / "run"
+            output.mkdir()
+            first = FullMlpRun(prepared, output, epochs=2, batch_size=2)
+            for numbers, categories, labels in first.splits["train"].batches(2):
+                first.model.train_batch(numbers, categories, labels)
+            mae = first.evaluate("validation")["mlp"]["mae"]
+            first.checkpoint(output / "best.pt", 1, mae)
+            first.checkpoint(output / "last.pt", 1, mae)
+            first.close()
+            resumed = FullMlpRun(prepared, output, epochs=2, batch_size=2)
+            results = resumed.run(resume=True)
+            self.assertEqual(results["rows"], summary["counts"])
+            self.assertTrue(np.isfinite(results["test"]["mlp"]["mae"]))
+            self.assertEqual(resumed.restore(output / "last.pt")[0], 2)
+            with self.assertRaisesRegex(ValueError, "already completed"):
+                resumed.run(resume=True)
+            resumed.close()
+            mae_run = FullMlpRun(prepared, output, epochs=2, batch_size=2, loss="mae")
+            with self.assertRaisesRegex(ValueError, "Checkpoint loss"):
+                mae_run.restore(output / "last.pt")
+            for numbers, categories, labels in mae_run.splits["train"].batches(2):
+                mae_run.model.train_batch(numbers, categories, labels)
+            mae_run.close()
+
+            regularized_output = root / "regularized"
+            regularized = FullMlpRun(
+                prepared, regularized_output, epochs=1, batch_size=2,
+                loss="mae", dropout=0.2, weight_decay=0.001,
+            )
+            regularized.run()
+            regularized.close()
+            history = json.loads((regularized_output / "history.json").read_text())
+            self.assertEqual(len(history), 1)
+            self.assertIn("train_eval", history[0])
+            batch_log = (regularized_output / "batches_epoch_1.csv").read_text()
+            self.assertIn("train_step", batch_log)
+            self.assertIn("train_eval", batch_log)
+            self.assertIn("validation", batch_log)
+            wrong_regularization = FullMlpRun(
+                prepared, regularized_output, loss="mae"
+            )
+            with self.assertRaisesRegex(ValueError, "Checkpoint regularization"):
+                wrong_regularization.restore(regularized_output / "last.pt")
+            wrong_regularization.close()
+
+            target_path = prepared / "test_targets.parquet"
+            wrong_ids = pa.table({
+                "row_id": pa.array([99], type=pa.int64()),
+                "y": pa.array([3.0], type=pa.float64()),
+            })
+            pq.write_table(wrong_ids, target_path)
+            misaligned = LabeledBatches(prepared, "test", 8, preprocessor.category_sizes())
+            with self.assertRaisesRegex(ValueError, "row IDs differ"):
+                list(misaligned.batches(2))
+            misaligned.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
