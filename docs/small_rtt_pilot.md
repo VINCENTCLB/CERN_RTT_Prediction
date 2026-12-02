@@ -17,7 +17,7 @@ Use Python 3.12 and install DuckDB, NumPy, pandas and PyTorch. The versions used
 
 ```bash
 python -m pip install duckdb==2.0.0 numpy==2.5.5 pandas==2.2.3 torch==2.15.0
-python processing/small_rtt_pilot.py --dataset-dir student_dataset --output data/small_rtt_pilot/results.json
+python -m MLP.sample_run --dataset-dir student_dataset --output data/small_rtt_pilot/results.json
 python -m unittest discover -s tests -p 'test_small_rtt_pilot.py'
 ```
 

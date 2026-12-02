@@ -10,7 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from processing.feature_builder import FeatureBuilder
-from processing.full_preprocessor import FullPreprocessor
+from MLP.preprocessor import FullPreprocessor
 
 
 class FullDataPreparation:

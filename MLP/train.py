@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from processing.full_batches import LabeledBatches
-from processing.full_preprocessor import FullPreprocessor
-from processing.mlp_baseline import MLP
+from MLP.batches import LabeledBatches
+from MLP.preprocessor import FullPreprocessor
+from MLP.model import MLP
 
 
 class FullMlpRun:

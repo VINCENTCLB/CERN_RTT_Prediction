@@ -1,14 +1,9 @@
-import importlib.util
 import unittest
-from pathlib import Path
 
 import torch
 
 
-path = Path(__file__).resolve().parents[1] / 'processing' / 'tiny_jepa.py'
-spec = importlib.util.spec_from_file_location('tiny_jepa', path)
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+from tiny_jepa import model as module
 
 
 class TinyJEPATests(unittest.TestCase):

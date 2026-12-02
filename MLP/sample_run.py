@@ -7,12 +7,8 @@ import duckdb
 import numpy as np
 import torch
 
-if __package__:
-    from .mlp_baseline import MLP, metrics
-    from .pilot_data import PilotFeatures, PilotSampler
-else:
-    from mlp_baseline import MLP, metrics
-    from pilot_data import PilotFeatures, PilotSampler
+from MLP.model import MLP, metrics
+from MLP.sample_data import PilotFeatures, PilotSampler
 
 
 def main():

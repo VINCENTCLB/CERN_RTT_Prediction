@@ -11,8 +11,8 @@ import pyarrow.parquet as pq
 import torch
 from torch import nn
 
-from processing.tiny_jepa import TinyJEPA
-from processing.preprocessor import FlowPreprocessor, NUMERIC_FEATURES
+from tiny_jepa.model import TinyJEPA
+from tiny_jepa.preprocessor import FlowPreprocessor, NUMERIC_FEATURES
 
 
 FEATURE_FILES = ('train_ssl_features.parquet', 'train_features.parquet', 'validation_features.parquet')

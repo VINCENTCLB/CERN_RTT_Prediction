@@ -8,20 +8,20 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from processing.mlp_baseline import MLP
-from processing.pilot_data import PilotFeatures, PilotSampler, quoted
+from MLP.model import MLP
+from MLP.sample_data import PilotFeatures, PilotSampler, quoted
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'processing' / 'small_rtt_pilot.py'
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class PilotTests(unittest.TestCase):
     def test_output_cannot_overwrite_source_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            command = [sys.executable, str(SCRIPT), '--dataset-dir', str(root),
+            command = [sys.executable, '-m', 'MLP.sample_run', '--dataset-dir', str(root),
                        '--output', str(root / 'flows.parquet')]
-            result = subprocess.run(command, capture_output=True, text=True)
+            result = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('outside the original dataset directory', result.stderr)
 

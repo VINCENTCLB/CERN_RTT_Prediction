@@ -7,10 +7,10 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from prepare_full_data import FullDataPreparation
-from processing.full_batches import LabeledBatches
-from processing.full_preprocessor import FullPreprocessor
-from train_mlp import FullMlpRun
+from MLP.prepare import FullDataPreparation
+from MLP.batches import LabeledBatches
+from MLP.preprocessor import FullPreprocessor
+from MLP.train import FullMlpRun
 
 
 def flow(name, start, end, end_rtt, application="known", source="192.0.2.10"):

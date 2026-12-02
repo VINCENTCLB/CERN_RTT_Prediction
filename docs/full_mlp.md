@@ -3,9 +3,10 @@
 Run from the repository root:
 
 ```powershell
-python prepare_full_data.py --dataset-dir student_dataset --output-dir data/full_mlp
-python train_mlp.py --data-dir data/full_mlp --output-dir data/full_mlp_run
-python train_mlp.py --data-dir data/full_mlp --output-dir data/full_mlp_mae --loss mae
+python -m MLP.prepare --dataset-dir student_dataset --output-dir data/full_mlp
+python -m MLP.train --data-dir data/full_mlp --output-dir data/full_mlp_run
+python -m MLP.train --data-dir data/full_mlp --output-dir data/full_mlp_mae --loss mae
+python -m MLP.train --data-dir data/full_mlp --output-dir data/full_mlp_decay --loss mae --weight-decay 0.0001
 ```
 
 Preparation writes `source.parquet`, `preprocessor.json`, `preparation.json`, and
@@ -24,7 +25,7 @@ Training reads bounded Parquet batches on CPU. It saves `last.pt` after each
 epoch and `best.pt` when validation MAE improves. If interrupted, use:
 
 ```powershell
-python train_mlp.py --data-dir data/full_mlp --output-dir data/full_mlp_run --resume
+python -m MLP.train --data-dir data/full_mlp --output-dir data/full_mlp_run --resume
 ```
 
 `results.json` contains full validation and test MAE/RMSE for the MLP, zero
@@ -56,3 +57,8 @@ The MAE model improves test MAE and slightly improves test RMSE over the
 original MLP. Validation RMSE is worse, so these metrics should stay separate
 when comparing models. The large gap between validation and test RMSE suggests
 rare test-label outliers; no test rows were used to select the MAE model.
+
+With Adam weight decay `0.0001`, the MAE model selected epoch 4 from six full
+epochs. Its validation MAE/RMSE were 1.787/24.905 and its test MAE/RMSE were
+3.989/228.513. The weight-decay sweep is in `MLP/experiments/regularization.py`;
+the full run's checkpoints, logs and plots are in `data/full_mlp_decay/`.

@@ -16,19 +16,19 @@ python -m pip install -r requirements-kora.txt
 Choose a new output directory outside the source dataset. Paths in these examples are placeholders:
 
 ```bash
-python prepare_data.py \
+python -m tiny_jepa.prepare \
   --dataset-dir /path/to/student_dataset \
   --output-dir /path/to/new_processed_pilot \
   --fit-rows 1024 --train-rows 1024 --validation-rows 256 \
   --batch-size 128 --hash-threshold 20 --seed 42
 
-python run_tiny.py \
+python -m tiny_jepa.run \
   --data-dir /path/to/new_processed_pilot \
   --output-dir /path/to/new_model_results \
   --epochs 3 --head-epochs 8 --batch-size 128 --seed 42
 ```
 
-Add `--save-model` to the second command to save a local checkpoint. Use a new results directory for each run. `prepare_data.py` refuses to overwrite its existing outputs. Run the tests with `python -m unittest discover -s tests -v`.
+Add `--save-model` to the second command to save a local checkpoint. Use a new results directory for each run. `tiny_jepa.prepare` refuses to overwrite its existing outputs. Run the tests with `python -m unittest discover -s tests -v`.
 
 ## Data and preprocessing
 
@@ -66,6 +66,6 @@ Keep the generated data, preprocessing state, checkpoints and site/application a
 
 ## Model and pilot results
 
-`processing/tiny_jepa.py` tokenizes individual numerical and categorical fields. A context encoder sees unmasked tokens; a predictor estimates the masked target embeddings, produced by a target encoder updated by exponential moving average. A frozen context encoder and a small trained regression head then predict delta RTT. The model does not reproduce T-JEPA's full architecture and includes no explicit anti-collapse regularizer. The logged embedding standard deviation is only one rough diagnostic and cannot rule out partial collapse.
+`tiny_jepa/model.py` tokenizes individual numerical and categorical fields. A context encoder sees unmasked tokens; a predictor estimates the masked target embeddings, produced by a target encoder updated by exponential moving average. A frozen context encoder and a small trained regression head then predict delta RTT. The model does not reproduce T-JEPA's full architecture and includes no explicit anti-collapse regularizer. The logged embedding standard deviation is only one rough diagnostic and cannot rule out partial collapse.
 
 `results.json` records SSL training diagnostics and validation MAE and RMSE for zero predicted change, the training-median delta and the frozen-model probe. A run on this small capped scan-order sample with limited training is an integration check, not evidence of generalization or model superiority. Evaluate meaningful comparisons across representative samples and multiple seeds. Physical RTT units remain unverified, and the test partition is reserved for later evaluation.

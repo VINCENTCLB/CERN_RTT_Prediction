@@ -1,14 +1,10 @@
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
 
-spec = importlib.util.spec_from_file_location(
-    'flow_preprocessor', Path(__file__).resolve().parents[1] / 'processing' / 'preprocessor.py')
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+from tiny_jepa import preprocessor as module
 
 
 def row(start_rtt, app, flow_start='2026-10-10T10:00:00+00:00', **extra):
