@@ -9,13 +9,13 @@ import numpy as np
 import pandas as pd
 
 from MLP.model import MLP
-from MLP.sample_data import PilotFeatures, PilotSampler, quoted
+from MLP.sample_data import SampleFeatures, SampleSampler, quoted
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class PilotTests(unittest.TestCase):
+class SampleTests(unittest.TestCase):
     def test_output_cannot_overwrite_source_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -46,7 +46,7 @@ class PilotTests(unittest.TestCase):
             con.execute(f"COPY flows TO {quoted(p)} (FORMAT PARQUET)")
             splits = {'train_end_inclusive':'2026-01-02T00:00:00+00:00',
                       'validation_end_inclusive':'2026-01-04T00:00:00+00:00'}
-            sampler = PilotSampler(con, p, splits)
+            sampler = SampleSampler(con, p, splits)
             self.assertEqual(sampler.sample('train',100,42)['delta_rtt'].tolist(), [-2.0])
             self.assertEqual(sampler.sample('validation',100,42)['delta_rtt'].tolist(), [-3.0])
             con.close()
@@ -57,7 +57,7 @@ class PilotTests(unittest.TestCase):
                               'activity':[1,1], 'ip_version':[6,6]})
         val = train.iloc[[0]].copy()
         val['application'] = 'unseen'
-        features = PilotFeatures(train)
+        features = SampleFeatures(train)
         self.assertIsNone(features.key(pd.NA))
         X = features.transform(train)
         V = features.transform(val)

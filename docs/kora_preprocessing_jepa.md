@@ -1,11 +1,11 @@
-# Firefly preprocessing and small JEPA-style pilot
+# Firefly preprocessing and small JEPA-style sample
 
 This is an exploratory, bounded implementation of the proposed pipeline. It reads Firefly flows in batches, fits preprocessing on training inputs, saves the processed inputs and preprocessing state, and runs a small masked-prediction model followed by a regression probe. It is a prototype for the group to review, not a reproduction of T-JEPA or a final benchmark.
 
 ## Setup
 
 Use Python 3.12 and run the commands from the repository root. 
-The versions in `requirements-kora.txt` were used for the pilot. The input directory must contain the released `flows.parquet` and `splits.json` files; do not upload the dataset to the repository.
+The versions in `requirements-kora.txt` were used for the sample run. The input directory must contain the released `flows.parquet` and `splits.json` files; do not upload the dataset to the repository.
 
 ```bash
 python3 -m venv .venv
@@ -18,12 +18,12 @@ Choose a new output directory outside the source dataset. Paths in these example
 ```bash
 python -m tiny_jepa.prepare \
   --dataset-dir /path/to/student_dataset \
-  --output-dir /path/to/new_processed_pilot \
+  --output-dir /path/to/new_processed_sample \
   --fit-rows 1024 --train-rows 1024 --validation-rows 256 \
   --batch-size 128 --hash-threshold 20 --seed 42
 
 python -m tiny_jepa.run \
-  --data-dir /path/to/new_processed_pilot \
+  --data-dir /path/to/new_processed_sample \
   --output-dir /path/to/new_model_results \
   --epochs 3 --head-epochs 8 --batch-size 128 --seed 42
 ```
@@ -42,7 +42,7 @@ Input columns are `flow_start`, `start_rtt`, `meta.application`, `meta.experimen
 
 The sample used to fit statistics and category vocabularies comes only from the training start-time partition. The saved state is then reused for training and validation. The bounded fitting sample is kept in memory; data preparation otherwise reads and writes batches with DuckDB and Arrow rather than loading the full release into memory.
 
-The default filter keeps approximately 20/1000 of rows by a hash of flow ID, start time and seed, followed by a row limit in scan order. The supervised eligibility checks are applied **after** this bounded candidate sample is selected. Consequently, the final number of labeled rows can be lower than the requested cap. Because of the scan-order limit, the pilot sample is not guaranteed to represent the population or remain identical if scan order changes. Pin the DuckDB version when comparing runs. `--fit-rows`, `--train-rows`, and `--validation-rows` control the caps. The model script currently accepts at most 200,000 rows per file and is not a full-scale training system.
+The default filter keeps approximately 20/1000 of rows by a hash of flow ID, start time and seed, followed by a row limit in scan order. The supervised eligibility checks are applied **after** this bounded candidate sample is selected. Consequently, the final number of labeled rows can be lower than the requested cap. Because of the scan-order limit, the sample is not guaranteed to represent the population or remain identical if scan order changes. Pin the DuckDB version when comparing runs. `--fit-rows`, `--train-rows`, and `--validation-rows` control the caps. The model script currently accepts at most 200,000 rows per file and is not a full-scale training system.
 
 ## Split and leakage rules
 
@@ -64,7 +64,7 @@ The generated directory contains:
 
 Keep the generated data, preprocessing state, checkpoints and site/application audit results local unless their disclosure has been cleared for the project. Aggregation alone does not establish that the site-level report is suitable for public upload.
 
-## Model and pilot results
+## Model and sample results
 
 `tiny_jepa/model.py` tokenizes individual numerical and categorical fields. A context encoder sees unmasked tokens; a predictor estimates the masked target embeddings, produced by a target encoder updated by exponential moving average. A frozen context encoder and a small trained regression head then predict delta RTT. The model does not reproduce T-JEPA's full architecture and includes no explicit anti-collapse regularizer. The logged embedding standard deviation is only one rough diagnostic and cannot rule out partial collapse.
 

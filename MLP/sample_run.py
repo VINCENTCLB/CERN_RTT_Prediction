@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from MLP.model import MLP, metrics
-from MLP.sample_data import PilotFeatures, PilotSampler
+from MLP.sample_data import SampleFeatures, SampleSampler
 
 
 def main():
@@ -35,15 +35,15 @@ def main():
     splits = json.loads((args.dataset_dir / 'splits.json').read_text())
     manifest = json.loads((args.dataset_dir / 'manifest.json').read_text())
     data = args.dataset_dir / 'flows.parquet'
-    sampler = PilotSampler(con, data, splits)
+    sampler = SampleSampler(con, data, splits)
     print('Selecting train sample...', flush=True)
     tr = sampler.sample('train', args.train_size, args.seed)
     print('Selecting validation sample...', flush=True)
     va = sampler.sample('validation', args.validation_size, args.seed)
     con.close()
     if len(tr) < 2 or len(va) < 1:
-        raise ValueError('Too few eligible records for this pilot.')
-    features = PilotFeatures(tr)
+        raise ValueError('Too few eligible records for this sample.')
+    features = SampleFeatures(tr)
     X = features.transform(tr)
     V = features.transform(va)
     y = tr['delta_rtt'].to_numpy(dtype=np.float64)

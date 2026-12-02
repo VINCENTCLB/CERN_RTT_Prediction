@@ -8,7 +8,7 @@ def quoted(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-class PilotSampler:
+class SampleSampler:
     def __init__(self, connection, path, splits):
         self.connection = connection
         self.path = path
@@ -46,7 +46,7 @@ class PilotSampler:
         return self.connection.execute(query).fetchdf()
 
 
-class PilotFeatures:
+class SampleFeatures:
     def __init__(self, train):
         numbers = self.numeric(train)
         self.median = np.median(numbers, axis=0)

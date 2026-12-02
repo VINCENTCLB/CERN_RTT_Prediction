@@ -134,7 +134,7 @@ def main():
         'ssl_filter': 'start-time split only, no end-event fields or targets.',
         'numeric_features': list(NUMERIC_FEATURES), 'categorical_features': list(CATEGORICAL_FEATURES),
         'duckdb': duckdb.__version__, 'pyarrow': pa.__version__, 'numpy': np.__version__,
-        'warning': 'Exploratory pilot. Test data is not prepared. Category values may be sensitive.',
+        'warning': 'Exploratory sample. Test data is not prepared. Category values may be sensitive.',
     }
     (root / 'preparation.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
     print(json.dumps(summary, indent=2), flush=True)
