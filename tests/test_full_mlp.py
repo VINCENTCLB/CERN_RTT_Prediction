@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pyarrow as pa
@@ -126,6 +127,57 @@ class FullMlpTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Checkpoint regularization"):
                 wrong_regularization.restore(regularized_output / "last.pt")
             wrong_regularization.close()
+
+            early_output = root / "early_stop"
+            early_output.mkdir()
+            early = FullMlpRun(prepared, early_output, epochs=8, batch_size=2,
+                               patience=3)
+            early.checkpoint(early_output / "best.pt", 2, 4.0)
+            early.checkpoint(early_output / "last.pt", 3, 4.0)
+            (early_output / "history.json").write_text(json.dumps([
+                {"epoch": i, "validation": {"mae": value}}
+                for i, value in enumerate((5.0, 4.0, 4.0), start=1)
+            ]))
+
+            def scripted_evaluate(split, writer=None, epoch=None, phase=None,
+                                  max_batches=None):
+                values = {4: 4.5, 5: 4.0}
+                mae = values[epoch] if split == "validation" and epoch else 1.0
+                return {"mlp": {"mae": mae, "rmse": mae}}
+
+            with patch.object(early, "evaluate", side_effect=scripted_evaluate):
+                early_results = early.run(resume=True)
+            self.assertEqual(early_results["stopped_epoch"], 5)
+            self.assertEqual(early_results["stop_reason"], "early_stopping")
+            self.assertEqual(early_results["best_epoch"], 2)
+            self.assertFalse((early_output / "batches_epoch_6.csv").exists())
+            early.close()
+
+            no_stop_output = root / "no_stop"
+            no_stop = FullMlpRun(prepared, no_stop_output, epochs=4,
+                                 batch_size=2, patience=0)
+            with patch.object(no_stop, "evaluate", side_effect=lambda *args, **kwargs:
+                              {"mlp": {"mae": 4.0, "rmse": 4.0}}):
+                no_stop_results = no_stop.run()
+            self.assertEqual(no_stop_results["stopped_epoch"], 4)
+            self.assertEqual(no_stop_results["stop_reason"], "max_epochs")
+            no_stop.close()
+
+            reset_output = root / "reset_stop"
+            reset = FullMlpRun(prepared, reset_output, epochs=8,
+                               batch_size=2, patience=3)
+            scores = (5.0, 4.0, 4.0, 3.0, 3.0, 3.0, 3.0)
+
+            def reset_evaluate(split, writer=None, epoch=None, phase=None,
+                               max_batches=None):
+                mae = scores[epoch - 1] if split == "validation" and epoch else 1.0
+                return {"mlp": {"mae": mae, "rmse": mae}}
+
+            with patch.object(reset, "evaluate", side_effect=reset_evaluate):
+                reset_results = reset.run()
+            self.assertEqual(reset_results["best_epoch"], 4)
+            self.assertEqual(reset_results["stopped_epoch"], 7)
+            reset.close()
 
             target_path = prepared / "test_targets.parquet"
             wrong_ids = pa.table({

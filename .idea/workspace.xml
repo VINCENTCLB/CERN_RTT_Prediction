@@ -5,9 +5,11 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="03f64278-3154-4f41-965d-fdf5e8d44e80" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/MLP/experiments/prefix_ablation.py" beforeDir="false" afterPath="$PROJECT_DIR$/MLP/experiments/prefix_ablation.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/MLP/experiments/regularization.py" beforeDir="false" afterPath="$PROJECT_DIR$/MLP/experiments/regularization.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tests/test_prefix_ablation.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_prefix_ablation.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/MLP/train.py" beforeDir="false" afterPath="$PROJECT_DIR$/MLP/train.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/full_mlp.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/full_mlp.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_full_mlp.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_full_mlp.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />

@@ -19,21 +19,47 @@ Run these commands from the repository root:
 
 ```powershell
 python -m MLP.prepare --dataset-dir student_dataset --output-dir data/full_mlp_16_24
-python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae --loss mae --epochs 12 --seed 42
+python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --loss mae --epochs 12 --seed 42
 ```
 
 Preparation saves the source data, preprocessing state, and aligned feature
 and target files in `data/full_mlp_16_24/`. Training uses CPU, batch size
-4096, Adam at 0.001, MAE loss, no dropout, and no weight decay. It saves
-`last.pt` after each epoch. It saves `best.pt` when full-validation MAE
-improves. After the final epoch, it scores the test split with `best.pt`.
-Validation and test metrics are in `data/MLP-16-24-mae/results.json`.
+4096, Adam at 0.001, MAE loss, no dropout, and no weight decay. It stops
+after three consecutive epochs without a lower full-validation MAE. Use
+`--patience 0` to turn off early stopping. It saves `last.pt` after each
+epoch and `best.pt` when full-validation MAE improves. After training, it
+scores the test split with `best.pt`. Validation and test metrics are in
+`data/MLP-16-24-mae-early-stop/results.json`.
 
 If training stops before it writes `results.json`, resume it with:
 
 ```powershell
-python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae --loss mae --epochs 12 --seed 42 --resume
+python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --loss mae --epochs 12 --seed 42 --resume
 ```
+
+## Full run result
+
+Preparation found 46,678,966 eligible train rows, 9,992,840 validation
+rows, and 10,086,493 test rows. The run used seed 42. It stopped after
+epoch 7 because epochs 5, 6, and 7 did not improve validation MAE.
+Epoch 4 had the lowest full-validation MAE. The saved `best.pt` checkpoint
+from that epoch scored the test split once. Errors use the source RTT units.
+
+| Model | Validation MAE | Validation RMSE | Test MAE | Test RMSE |
+| --- | ---: | ---: | ---: | ---: |
+| MLP /16 and /24 | 1.818 | 25.003 | 4.021 | 228.504 |
+| Zero change | 3.950 | 25.378 | 6.442 | 228.577 |
+| Training median | 3.204 | 25.186 | 5.236 | 228.509 |
+
+The training evaluation MAE fell after epoch 4 while validation MAE rose
+from 1.818 to 1.832 by epoch 7. This pattern suggests overfitting.
+Early stopping saved five epochs compared with the deleted 12-epoch run.
+The selected epoch and all final metrics match that run. The test MAE is
+close to the older six-prefix MAE model's 4.016, but it does not improve
+on it. The older six-prefix weight-decay model reached 3.989 test MAE.
+These models have different inputs and training settings.
+
+![Training and validation MAE for the full run with early stopping](figures/mlp_early_stopping.png)
 
 ## Why we selected these prefixes
 

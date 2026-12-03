@@ -16,7 +16,7 @@ from MLP.model import MLP
 
 class FullMlpRun:
     def __init__(self, data_dir, output_dir, epochs=8, batch_size=4096, seed=42,
-                 loss="huber", dropout=0.0, weight_decay=0.0):
+                 loss="huber", dropout=0.0, weight_decay=0.0, patience=3):
         """Load prepared data and set up the model for a full run."""
         self.data_dir = data_dir
         self.output_dir = output_dir
@@ -26,6 +26,9 @@ class FullMlpRun:
         self.loss = loss
         self.dropout = dropout
         self.weight_decay = weight_decay
+        if patience < 0:
+            raise ValueError("Patience must be nonnegative")
+        self.patience = patience
         self.preprocessor = FullPreprocessor.load(data_dir / "preprocessor.json")
         self.preprocessor_hash = hashlib.sha256(
             (data_dir / "preprocessor.json").read_bytes()
@@ -131,8 +134,22 @@ class FullMlpRun:
         history = []
         if resume and history_path.exists():
             history = json.loads(history_path.read_text(encoding="utf-8"))
+        if resume and history and history[-1]["epoch"] != epoch_done:
+            raise ValueError("Checkpoint epoch does not match training history")
+        best_in_history = float("inf")
+        epochs_without_improvement = 0
+        for entry in history:
+            mae = entry["validation"]["mae"]
+            if mae < best_in_history:
+                best_in_history = mae
+                epochs_without_improvement = 0
+            else:
+                epochs_without_improvement += 1
 
+        stopped_early = bool(self.patience and epochs_without_improvement >= self.patience)
         for epoch in range(epoch_done, self.epochs):
+            if stopped_early:
+                break
             batch_path = self.output_dir / f"batches_epoch_{epoch + 1}.csv"
             train_absolute = 0.0
             train_squared = 0.0
@@ -162,20 +179,28 @@ class FullMlpRun:
             mae = validation["mlp"]["mae"]
             if mae < best_mae:
                 best_mae = mae
+                epochs_without_improvement = 0
                 self.checkpoint(best_path, epoch + 1, best_mae)
+            else:
+                epochs_without_improvement += 1
             self.checkpoint(last_path, epoch + 1, best_mae)
             history.append({"epoch": epoch + 1, "train_step": train_step,
                             "train_eval": train_eval["mlp"],
                             "validation": validation["mlp"]})
             history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
             print("epoch", epoch + 1, "validation_mae", mae)
+            if self.patience and epochs_without_improvement >= self.patience:
+                stopped_early = True
+                break
 
         best_epoch, _ = self.restore(best_path)
         results = {
             "rows": {name: reader.count for name, reader in self.splits.items()},
             "best_epoch": best_epoch, "seed": self.seed, "loss": self.loss,
             "dropout": self.dropout, "weight_decay": self.weight_decay,
-            "batch_size": self.batch_size,
+            "batch_size": self.batch_size, "patience": self.patience,
+            "stopped_epoch": history[-1]["epoch"] if history else epoch_done,
+            "stop_reason": "early_stopping" if stopped_early else "max_epochs",
             "validation": self.evaluate("validation"),
             "test": self.evaluate("test"),
         }
@@ -197,15 +222,17 @@ def main():
     parser.add_argument("--loss", choices=("huber", "mae"), default="huber")
     parser.add_argument("--dropout", type=float, default=0.0)
     parser.add_argument("--weight-decay", type=float, default=0.0)
+    parser.add_argument("--patience", type=int, default=3,
+                        help="Stop after this many epochs without lower validation MAE; 0 disables stopping")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     if (args.epochs < 1 or args.batch_size < 1 or not 0 <= args.dropout < 1
-            or args.weight_decay < 0):
-        parser.error("Use positive epochs and batch size, dropout in [0, 1), and nonnegative weight decay")
+            or args.weight_decay < 0 or args.patience < 0):
+        parser.error("Use positive epochs and batch size, dropout in [0, 1), and nonnegative weight decay and patience")
     run = FullMlpRun(
         args.data_dir.expanduser().resolve(), args.output_dir.expanduser().resolve(),
         args.epochs, args.batch_size, args.seed, args.loss,
-        args.dropout, args.weight_decay,
+        args.dropout, args.weight_decay, args.patience,
     )
     try:
         run.run(resume=args.resume)
