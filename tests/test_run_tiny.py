@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import subprocess
 import sys
@@ -11,13 +10,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from processing.preprocessor import FlowPreprocessor
+from tiny_jepa.preprocessor import FlowPreprocessor
+from tiny_jepa import run as runner
 
-spec = importlib.util.spec_from_file_location('run_tiny', ROOT / 'run_tiny.py')
-runner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(runner)
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class RunTinyTests(unittest.TestCase):
@@ -52,10 +48,10 @@ class RunTinyTests(unittest.TestCase):
             features('validation_features.parquet', rows[16:])
             targets('train_targets.parquet', 16)
             targets('validation_targets.parquet', 8)
-            cmd = [sys.executable, str(ROOT / 'run_tiny.py'), '--data-dir', str(data),
+            cmd = [sys.executable, '-m', 'tiny_jepa.run', '--data-dir', str(data),
                    '--output-dir', str(out), '--epochs', '1', '--head-epochs', '1',
                    '--batch-size', '8', '--save-model']
-            subprocess.run(cmd, check=True, capture_output=True, text=True)
+            subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=ROOT)
             results = json.loads((out / 'results.json').read_text())
             self.assertEqual(results['rows'], {'train_ssl': 24, 'train_labeled': 16, 'validation_labeled': 8})
             self.assertTrue(np.isfinite(results['validation']['frozen_jepa_probe']['mae']))

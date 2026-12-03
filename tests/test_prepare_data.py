@@ -10,7 +10,7 @@ import duckdb
 import pyarrow.parquet as pq
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'prepare_data.py'
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class PrepareDataTests(unittest.TestCase):
@@ -40,10 +40,10 @@ class PrepareDataTests(unittest.TestCase):
             (dataset / 'splits.json').write_text(json.dumps({
                 'train_end_inclusive':'2026-01-02T00:00:00+00:00',
                 'validation_end_inclusive':'2026-01-04T00:00:00+00:00'}))
-            cmd = [sys.executable, str(SCRIPT), '--dataset-dir', str(dataset), '--output-dir', str(result),
+            cmd = [sys.executable, '-m', 'tiny_jepa.prepare', '--dataset-dir', str(dataset), '--output-dir', str(result),
                    '--fit-rows', '10', '--train-rows', '10', '--validation-rows', '10',
                    '--batch-size', '2', '--hash-threshold', '1000']
-            subprocess.run(cmd, check=True, capture_output=True, text=True)
+            subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=ROOT)
             summary = json.loads((result / 'preparation.json').read_text())
             self.assertEqual(summary['counts'], {'train_ssl':3, 'train':1, 'validation':1})
             self.assertEqual(summary['candidate_eligibility']['train']['reasons'],
@@ -61,13 +61,12 @@ class PrepareDataTests(unittest.TestCase):
             self.assertEqual(features['row_id'], targets['row_id'])
             self.assertEqual(targets['y'], [-3.0])
             self.assertEqual(features['x_cat'][0][0], 1)
-            result2 = subprocess.run(cmd, capture_output=True, text=True)
+            result2 = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
             self.assertNotEqual(result2.returncode, 0)
             self.assertIn('already exist', result2.stderr)
 
     def test_candidate_limit_is_applied_before_label_filters(self):
-        sys.path.insert(0, str(SCRIPT.parent))
-        from processing.streaming_flows import iter_labeled_candidates
+        from tiny_jepa.streaming_flows import iter_labeled_candidates
         with tempfile.TemporaryDirectory() as tmp:
             dataset = Path(tmp)
             con = duckdb.connect()

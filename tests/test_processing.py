@@ -13,12 +13,16 @@ class ProcessingTests(unittest.TestCase):
         prefixes = IpPrefixes()
         self.assertEqual(
             prefixes.for_address("192.0.2.10"),
-            (4, "192.0.0.0/16", "192.0.2.0/24", "192.0.2.0/24"),
+            (4, "192.0.0.0/16"),
         )
         self.assertEqual(
             prefixes.for_address("2001:db8:1:2::1"),
-            (6, "2001:db8::/32", "2001:db8:1::/48", "2001:db8:1:2::/64"),
+            (6, "2001:d00::/24"),
         )
+        row = prefixes.table(["2001:db8:1:2::1"]).iloc[0]
+        self.assertEqual(row["prefix"], "2001:d00::/24")
+        self.assertEqual(prefixes.table(["192.0.2.10"]).columns.tolist(),
+                         ["ip", "version", "prefix"])
 
     def test_split_boundaries(self):
         data = FlowData(ROOT)

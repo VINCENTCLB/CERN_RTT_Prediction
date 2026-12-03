@@ -10,8 +10,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from processing.streaming_flows import iter_batches, iter_labeled_candidates
-from processing.preprocessor import CATEGORICAL_FEATURES, NUMERIC_FEATURES, FlowPreprocessor
+from tiny_jepa.streaming_flows import iter_batches, iter_labeled_candidates
+from tiny_jepa.preprocessor import CATEGORICAL_FEATURES, NUMERIC_FEATURES, FlowPreprocessor
 
 
 FEATURE_SCHEMA = pa.schema([
@@ -134,7 +134,7 @@ def main():
         'ssl_filter': 'start-time split only, no end-event fields or targets.',
         'numeric_features': list(NUMERIC_FEATURES), 'categorical_features': list(CATEGORICAL_FEATURES),
         'duckdb': duckdb.__version__, 'pyarrow': pa.__version__, 'numpy': np.__version__,
-        'warning': 'Exploratory pilot. Test data is not prepared. Category values may be sensitive.',
+        'warning': 'Exploratory sample. Test data is not prepared. Category values may be sensitive.',
     }
     (root / 'preparation.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
     print(json.dumps(summary, indent=2), flush=True)

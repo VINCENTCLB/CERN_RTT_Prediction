@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import tempfile
 import unittest
@@ -8,10 +7,7 @@ import duckdb
 import numpy as np
 
 
-spec = importlib.util.spec_from_file_location(
-    'flow_data', Path(__file__).resolve().parents[1] / 'processing' / 'streaming_flows.py')
-flow_data = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(flow_data)
+from tiny_jepa import streaming_flows as flow_data
 
 
 class FlowDataTests(unittest.TestCase):
