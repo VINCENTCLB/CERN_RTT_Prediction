@@ -52,7 +52,7 @@ def trunc_normal_(tensor, mean=0., std=1., a=-2., b=2.):
 
 def apply_masks(x, masks):
     """
-    :param x: tensor of shape [B (batch-size), N (num-patches), D (feature-dim)]
+    :param x: tensor of shape [B (batch-size), N (num-tokens), D (feature-dim)]
     :param masks: list of tensors containing indices of patches in [N] to keep
     """
     all_x = []
@@ -220,21 +220,22 @@ class FlowFeatureEmbed(nn.Module):
         return x + self.col_identity
     
     
-    class NetFlowTPredictor(nn.Module):
-        """ Network Flow Transformer-based Predictor module. It takes as input a sequence of tokens representing 
-        the flow features (in the latent space), applies a series of transformer blocks, and outputs predictions for the masked tokens.
-        parameters:
-            num_patches (int): Number of tokens in the input sequence (number of flow features).
-            embed_dim (int, optional): Dimension of the input token embeddings. Defaults to 768.
-            predictor_embed_dim (int, optional): dimension of the bottleneck embedding in the predictor. Defaults to 384.
-            depth (int, optional): Number of transformer blocks in the predictor. Defaults to 6.
-            (num_heads, qkv_bias, qk_scale, drop, attn_drop, drop_path, norm_layer): Attention's module parameters (see Attention for details).
-            (drop, act_layer): MLP's module parameters (see MLP for details).
-            drop_rate (float, optional): Dropout rate for the input tokens. Defaults to 0.0.
-            attn_drop_rate (float, optional): Dropout rate for the attention weights. Defaults to 0.0.
-            drop_path_rate (float, optional): Stochastic depth decay rate for the transformer blocks. Defaults to 0.0.
-            init_std (float, optional): Standard deviation for initializing the weights of the predictor layers. Defaults to 0.02.
-        """
+    
+class NetFlowTPredictor(nn.Module):
+    """ Network Flow Transformer-based Predictor module. It takes as input a sequence of tokens representing 
+    the flow features (in the latent space) and masks
+    parameters:
+        num_patches (int): Number of tokens in the input sequence (number of flow features).
+        embed_dim (int, optional): Dimension of the input token embeddings. Defaults to 768.
+        predictor_embed_dim (int, optional): dimension of the bottleneck embedding in the predictor. Defaults to 384.
+        depth (int, optional): Number of transformer blocks in the predictor. Defaults to 6.
+        (num_heads, qkv_bias, qk_scale, drop, attn_drop, drop_path, norm_layer): Attention's module parameters (see Attention for details).
+        (drop, act_layer): MLP's module parameters (see MLP for details).
+        drop_rate (float, optional): Dropout rate for the input tokens. Defaults to 0.0.
+        attn_drop_rate (float, optional): Dropout rate for the attention weights. Defaults to 0.0.
+        drop_path_rate (float, optional): Stochastic depth decay rate for the transformer blocks. Defaults to 0.0.
+        init_std (float, optional): Standard deviation for initializing the weights of the predictor layers. Defaults to 0.02.
+    """
     def __init__(
         self, 
         num_tokens,
@@ -334,6 +335,114 @@ class FlowFeatureEmbed(nn.Module):
         # -- return preds for mask tokens
         x = x[:, N_ctxt:]
         x = self.predictor_proj(x)
+
+        return x
+    
+    
+class FlowVisionTransformer(nn.Module):
+    """Token-based Transformer encoder over network flow feature columns.
+    Used for both the trainable context encoder and the EMA target encoder.
+    
+    """
+
+    def __init__(
+        self,
+        cat_cardinalities: list[int],
+        num_continuous: int,
+        embed_dim: int = 768,
+        depth: int = 12,
+        num_heads: int = 12,
+        mlp_ratio: float = 4.0,
+        qkv_bias: bool = True,
+        qk_scale=None,
+        drop_rate: float = 0.0,
+        attn_drop_rate: float = 0.0,
+        drop_path_rate: float = 0.0,
+        norm_layer=nn.LayerNorm,
+        init_std: float = 0.02,
+        **kwargs,
+    ):
+        super().__init__()
+        self.num_features = self.embed_dim = embed_dim
+        self.num_heads = num_heads
+        self.cat_cardinalities = list(cat_cardinalities)
+        self.num_continuous = num_continuous
+        self.num_tokens = len(self.cat_cardinalities) + self.num_continuous
+
+        # Per-column tokenizers (replaces Conv2d PatchEmbed)
+        self.cat_embeds = nn.ModuleList([
+            nn.Embedding(num_embeddings=card, embedding_dim=embed_dim)
+            for card in self.cat_cardinalities
+        ])
+        self.cont_projs = nn.ModuleList([
+            nn.Linear(in_features=1, out_features=embed_dim)
+            for _ in range(self.num_continuous)
+        ])
+
+        # Learnable column identity embeddings (replaces 2D grid pos_embed)
+        self.col_identity = nn.Parameter(torch.zeros(1, self.num_tokens, embed_dim))
+
+        dpr = [x.item() for x in torch.linspace(0, drop_path_rate, depth)]
+        self.blocks = nn.ModuleList([
+            Block(
+                dim=embed_dim,
+                num_heads=num_heads,
+                mlp_ratio=mlp_ratio,
+                qkv_bias=qkv_bias,
+                qk_scale=qk_scale,
+                drop=drop_rate,
+                attn_drop=attn_drop_rate,
+                drop_path=dpr[i],
+                norm_layer=norm_layer,
+            )
+            for i in range(depth)
+        ])
+        self.norm = norm_layer(embed_dim)
+
+        self.init_std = init_std
+        trunc_normal_(self.col_identity, std=self.init_std)
+        self.apply(self._init_weights)
+        self.fix_init_weight()
+
+    def fix_init_weight(self):
+        def rescale(param, layer_id):
+            param.div_(math.sqrt(2.0 * layer_id))
+
+        for layer_id, layer in enumerate(self.blocks):
+            rescale(layer.attn.proj.weight.data, layer_id + 1)
+            rescale(layer.mlp.fc2.weight.data, layer_id + 1)
+
+    def _init_weights(self, m):
+        if isinstance(m, nn.Linear):
+            trunc_normal_(m.weight, std=self.init_std)
+            if m.bias is not None:
+                nn.init.constant_(m.bias, 0)
+        elif isinstance(m, nn.LayerNorm):
+            nn.init.constant_(m.bias, 0)
+            nn.init.constant_(m.weight, 1.0)
+        elif isinstance(m, nn.Embedding):
+            # TODO: check whether special indices (e.g., <MISSING>=0) should be zeroed
+            trunc_normal_(m.weight, std=self.init_std)
+
+    def tokenize(self, x_cat: torch.Tensor, x_cont: torch.Tensor) -> torch.Tensor:
+        tokens = [emb(x_cat[:, i]) for i, emb in enumerate(self.cat_embeds)]
+        for j, proj in enumerate(self.cont_projs):
+            tokens.append(proj(x_cont[:, j : j + 1]))
+        return torch.stack(tokens, dim=1) + self.col_identity
+
+    def forward(self, x_cat: torch.Tensor, x_cont: torch.Tensor, masks=None) -> torch.Tensor:
+        x = self.tokenize(x_cat, x_cont)  # (B, num_tokens, embed_dim)
+
+        if masks is not None:
+            if not isinstance(masks, list):
+                masks = [masks]
+            x = apply_masks(x, masks)
+
+        for blk in self.blocks:
+            x = blk(x)
+
+        if self.norm is not None:
+            x = self.norm(x)
 
         return x
     
