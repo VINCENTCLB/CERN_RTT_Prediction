@@ -7,11 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import torch
-
-from MLP.experiments.prefix_ablation import encode_prefixes, load_split, plot_curves, score
-from MLP.model import MLP
-from MLP.preprocessor import FullPreprocessor
+from MLP.experiments.sample import SampleExperiment, plot_curves
 
 
 TRIALS = (
@@ -87,51 +83,23 @@ def main():
     if args.output_dir.exists():
         parser.error("Choose a new output directory")
 
-    preprocessor = FullPreprocessor.load(args.preprocessor_dir / "preprocessor.json")
-    train = load_split(args.sample_dir / "train.parquet", preprocessor)
-    validation = load_split(args.sample_dir / "validation.parquet", preprocessor)
-    train_prefixes, validation_prefixes, prefix_sizes = encode_prefixes(
-        train[0], validation[0], 16, 24)
-    train_numbers = torch.from_numpy(train[1].copy())
-    validation_numbers = torch.from_numpy(validation[1].copy())
-    train_categories = torch.from_numpy(np.column_stack(
-        (*train_prefixes, train[2][:, 2:])).astype(np.int64))
-    validation_categories = torch.from_numpy(np.column_stack(
-        (*validation_prefixes, validation[2][:, 2:])).astype(np.int64))
-    other_sizes = [len(preprocessor.vocabularies[name]) + 2
-                   for name in preprocessor.category_columns[2:]]
-    torch.set_num_threads(2)
+    experiment = SampleExperiment(args.sample_dir, args.preprocessor_dir,
+                                  args.model_seed, args.epochs)
+    experiment.set_prefixes(16, 24)
     args.output_dir.mkdir(parents=True)
     rows = []
     best = {}
     for name, dropout, weight_decay in TRIALS:
-        torch.manual_seed(args.model_seed)
-        model = MLP(8, prefix_sizes + other_sizes, loss="mae", dropout=dropout,
-                    weight_decay=weight_decay)
-        model.center = preprocessor.target_center
-        model.scale = preprocessor.target_scale
-        generator = torch.Generator().manual_seed(args.model_seed)
-        for epoch in range(1, args.epochs + 1):
-            for indices in torch.randperm(len(train[3]), generator=generator).split(4096):
-                model.train_batch(train_numbers[indices], train_categories[indices],
-                                  train[3][indices])
-            train_mae, _ = score(model, train_numbers, train_categories, train[3])
-            validation_mae, validation_rmse = score(
-                model, validation_numbers, validation_categories, validation[3])
-            rows.append({"trial": name, "epoch": epoch, "train_mae": train_mae,
-                         "validation_mae": validation_mae,
-                         "validation_rmse": validation_rmse})
-            if name not in best or validation_mae < best[name]["validation_mae"]:
-                best[name] = {"epoch": epoch, "validation_mae": validation_mae,
-                              "validation_rmse": validation_rmse}
-            print(name, epoch, round(train_mae, 4), round(validation_mae, 4), flush=True)
+        history, best[name] = experiment.run(name, dropout, weight_decay)
+        rows.extend({"trial": name, **row} for row in history)
 
     with (args.output_dir / "regularization_trials.csv").open(
             "x", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=rows[0])
         writer.writeheader()
         writer.writerows(rows)
-    summary = {"train_rows": len(train[3]), "validation_rows": len(validation[3]),
+    summary = {"train_rows": len(experiment.train_labels),
+               "validation_rows": len(experiment.validation_labels),
                "ipv4_prefix": 16, "ipv6_prefix": 24, "model_seed": args.model_seed,
                "loss": "mae", "optimizer": "Adam", "learning_rate": 0.001,
                "batch_size": 4096, "epochs": args.epochs, "best": best}

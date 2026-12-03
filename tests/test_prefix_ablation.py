@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from MLP.experiments.prefix_ablation import PREFIX_PAIRS, encode_prefixes
+from MLP.experiments.prefix_ablation import PREFIX_PAIRS
+from MLP.experiments.sample import encode_prefixes
 from MLP.preprocessor import FullPreprocessor
 
 
