@@ -1,3 +1,5 @@
+"""Define the MLP model and calculate prediction errors."""
+
 import numpy as np
 import torch
 from torch import nn
@@ -6,6 +8,7 @@ from torch import nn
 class MLP:
     def __init__(self, input_features, category_sizes=None, loss="huber",
                  dropout=0.0, weight_decay=0.0):
+        """Build the MLP, its category embeddings, and its optimizer."""
         if category_sizes is None:
             category_sizes = []
         self.embeddings = nn.ModuleList()
@@ -23,6 +26,7 @@ class MLP:
         self.loss = nn.L1Loss() if loss == "mae" else nn.SmoothL1Loss()
 
     def forward(self, numbers, categories=None):
+        """Combine number and category inputs and calculate a prediction."""
         if categories is not None:
             parts = [numbers]
             for index, embedding in enumerate(self.embeddings):
@@ -31,6 +35,7 @@ class MLP:
         return self.model(numbers)
 
     def train_batch(self, numbers, categories, target):
+        """Update the model with one batch and return its errors."""
         self.model.train()
         self.embeddings.train()
         labels = ((target - self.center) / self.scale).astype('float32')
@@ -44,6 +49,7 @@ class MLP:
         return float(loss.item()), float(np.abs(error).mean()), float(np.sqrt(np.square(error).mean()))
 
     def predict_batch(self, numbers, categories):
+        """Predict RTT change for one batch in the source units."""
         self.model.eval()
         self.embeddings.eval()
         with torch.no_grad():
@@ -51,6 +57,7 @@ class MLP:
         return prediction * self.scale + self.center
 
     def fit(self, features, target, epochs, seed):
+        """Fit the model on number inputs for the requested epochs."""
         self.center = float(np.median(target))
         self.scale = float(np.quantile(target, .75) - np.quantile(target, .25))
         if self.scale < 1e-8:
@@ -69,6 +76,7 @@ class MLP:
             print(f'Epoch {epoch+1}/{epochs} finished', flush=True)
 
     def predict(self, features):
+        """Predict RTT change from number inputs in the source units."""
         self.model.eval()
         with torch.no_grad():
             scaled = self.model(torch.from_numpy(features)).flatten().numpy()
@@ -76,5 +84,6 @@ class MLP:
 
 
 def metrics(target, prediction):
+    """Calculate MAE and RMSE for the predictions."""
     error = np.asarray(prediction, dtype=np.float64) - np.asarray(target, dtype=np.float64)
     return {'mae': float(np.mean(np.abs(error))), 'rmse': float(np.sqrt(np.mean(error ** 2)))}

@@ -15,10 +15,12 @@ from MLP.preprocessor import FullPreprocessor
 
 class FullDataPreparation:
     def __init__(self, dataset_dir, output_dir):
+        """Set the source and output directories for full data preparation."""
         self.dataset_dir = dataset_dir
         self.output_dir = output_dir
 
     def write_batch(self, frame, preprocessor, count, feature_writer, target_writer):
+        """Write matched feature and target rows for one batch."""
         numbers, categories = preprocessor.transform(frame)
         ids = pa.array(np.arange(count, count + len(frame), dtype=np.int64))
         numeric = pa.FixedSizeListArray.from_arrays(
@@ -36,6 +38,7 @@ class FullDataPreparation:
         return count + len(frame)
 
     def write_splits(self, source, preprocessor):
+        """Write prepared train, validation, and test files from the source."""
         splits = ("train", "validation", "test")
         feature_schema = pa.schema([
             ("row_id", pa.int64()),
@@ -80,6 +83,7 @@ class FullDataPreparation:
         return counts
 
     def run(self):
+        """Build all eligible data and check the number of rows in each split."""
         if self.dataset_dir.name != "student_dataset":
             raise ValueError("dataset-dir must point to the student_dataset directory")
         if self.output_dir.exists() and any(self.output_dir.iterdir()):
@@ -116,6 +120,7 @@ class FullDataPreparation:
 
 
 def main():
+    """Read command options and start full data preparation."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)

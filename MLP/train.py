@@ -17,6 +17,7 @@ from MLP.model import MLP
 class FullMlpRun:
     def __init__(self, data_dir, output_dir, epochs=8, batch_size=4096, seed=42,
                  loss="huber", dropout=0.0, weight_decay=0.0):
+        """Load prepared data and set up the model for a full run."""
         self.data_dir = data_dir
         self.output_dir = output_dir
         self.epochs = epochs
@@ -49,10 +50,12 @@ class FullMlpRun:
         self.model.scale = self.preprocessor.target_scale
 
     def close(self):
+        """Close the prepared data files."""
         for reader in self.splits.values():
             reader.close()
 
     def evaluate(self, split, writer=None, epoch=None, phase=None, max_batches=None):
+        """Calculate MLP and reference errors for one data split."""
         totals = {"mlp": [0.0, 0.0], "zero_change": [0.0, 0.0],
                   "training_median": [0.0, 0.0]}
         count = 0
@@ -83,6 +86,7 @@ class FullMlpRun:
         return results
 
     def checkpoint(self, path, epoch, best_mae):
+        """Save the model and optimizer so training can continue later."""
         state = {
             "epoch": epoch, "best_mae": best_mae, "loss": self.loss,
             "dropout": self.dropout, "weight_decay": self.weight_decay,
@@ -96,6 +100,7 @@ class FullMlpRun:
         temporary.replace(path)
 
     def restore(self, path):
+        """Load a checkpoint and check that it matches this run."""
         state = torch.load(path, map_location="cpu", weights_only=False)
         if state["preprocessor_hash"] != self.preprocessor_hash:
             raise ValueError("Checkpoint preprocessing does not match this data")
@@ -110,6 +115,7 @@ class FullMlpRun:
         return state["epoch"], state["best_mae"]
 
     def run(self, resume=False):
+        """Train the MLP, select the best epoch, and score the test split."""
         self.output_dir.mkdir(parents=True, exist_ok=True)
         last_path = self.output_dir / "last.pt"
         best_path = self.output_dir / "best.pt"
@@ -181,6 +187,7 @@ class FullMlpRun:
 
 
 def main():
+    """Read command options and start a full MLP run."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)

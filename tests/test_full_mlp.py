@@ -37,7 +37,7 @@ class FullMlpTests(unittest.TestCase):
                 flow("a", "2026-01-01T12:00:00Z", "2026-01-01T13:00:00Z", 5),
                 flow("b", "2026-01-01T14:00:00Z", "2026-01-01T15:00:00Z", 0),
                 flow("c", "2026-01-01T16:00:00Z", "2026-01-03T13:00:00Z", 5),
-                flow("d", "2026-01-01T18:00:00Z", "2026-01-01T19:00:00Z", 2, None),
+                flow("d", "2026-01-01T18:00:00Z", "2026-01-01T19:00:00Z", 2, None, None),
                 flow("e", "2026-01-03T12:00:00Z", "2026-01-03T13:00:00Z", 6,
                      "new", "203.0.113.1"),
                 flow("f", "2026-01-03T14:00:00Z", "2026-01-05T13:00:00Z", 6),
@@ -55,8 +55,15 @@ class FullMlpTests(unittest.TestCase):
             FullDataPreparation(dataset, prepared).run()
             summary = json.loads((prepared / "preparation.json").read_text())
             self.assertEqual(summary["counts"], {"train": 2, "validation": 1, "test": 1})
+            source = pq.read_table(prepared / "source.parquet").to_pydict()
+            self.assertNotIn("src_broad", source)
+            self.assertEqual(source["src_prefix"],
+                             ["192.0.0.0/16", None, "203.0.0.0/16", "203.0.0.0/16"])
+            self.assertEqual(source["dst_prefix"], ["2001:d00::/24"] * 4)
 
             preprocessor = FullPreprocessor.load(prepared / "preprocessor.json")
+            self.assertEqual(preprocessor.category_columns[:2], ["src_prefix", "dst_prefix"])
+            self.assertEqual(len(preprocessor.category_columns), 11)
             self.assertNotIn("new", preprocessor.vocabularies["meta.application"])
             train = LabeledBatches(prepared, "train", 8, preprocessor.category_sizes())
             validation = LabeledBatches(prepared, "validation", 8, preprocessor.category_sizes())
@@ -67,8 +74,11 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(sorted(x_cat[:, app].tolist()), [0, 2])
             _, val_cat, _ = next(validation.batches(2))
             self.assertEqual(val_cat[0, app], 1)
-            prefix = preprocessor.category_columns.index("src_broad")
+            prefix = preprocessor.category_columns.index("src_prefix")
             self.assertEqual(val_cat[0, prefix], 1)
+            self.assertEqual(sorted(x_cat[:, prefix].tolist()), [0, 2])
+            self.assertEqual(set(preprocessor.vocabularies["src_prefix"]),
+                             {"192.0.0.0/16"})
             train.close()
             validation.close()
 

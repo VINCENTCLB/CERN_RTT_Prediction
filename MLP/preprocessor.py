@@ -1,3 +1,5 @@
+"""Fit and apply MLP feature scales and category IDs."""
+
 import json
 from pathlib import Path
 
@@ -8,14 +10,14 @@ import pandas as pd
 
 class FullPreprocessor:
     def __init__(self):
+        """Set the feature order and create empty preprocessing state."""
         self.numeric_columns = [
             "signed_log_start_rtt", "utc_hour_sin", "utc_hour_cos",
             "utc_weekday_sin", "utc_weekday_cos", "src_port_log",
             "dst_port_log", "start_rtt_missing",
         ]
         self.category_columns = [
-            "src_broad", "src_medium", "src_narrow",
-            "dst_broad", "dst_medium", "dst_narrow",
+            "src_prefix", "dst_prefix",
             "meta.cric.src.name", "meta.cric.dst.name",
             "meta.cric.src.asn", "meta.cric.dst.asn",
             "meta.application", "meta.experiment_name",
@@ -26,6 +28,7 @@ class FullPreprocessor:
         self.vocabularies = {}
 
     def fit(self, path):
+        """Fit number scales, category IDs, and target scale on training rows."""
         expressions = [
             "sign(start_rtt) * ln(1 + abs(start_rtt))",
             "sin(2 * pi() * hour_utc / 24)",
@@ -69,6 +72,7 @@ class FullPreprocessor:
         connection.close()
 
     def transform(self, frame):
+        """Change flow fields into scaled numbers and category IDs."""
         rtt = frame["start_rtt"].to_numpy(dtype=float)
         hour = frame["hour_utc"].to_numpy(dtype=float)
         weekday = frame["day_of_week_utc"].to_numpy(dtype=float)
@@ -98,6 +102,7 @@ class FullPreprocessor:
         return numbers.astype(np.float32), categories
 
     def save(self, path):
+        """Save the feature order and fitted preprocessing state to JSON."""
         state = {
             "numeric_columns": self.numeric_columns,
             "category_columns": self.category_columns,
@@ -111,6 +116,7 @@ class FullPreprocessor:
 
     @classmethod
     def load(cls, path):
+        """Load the fitted state and check the feature order."""
         state = json.loads(Path(path).read_text(encoding="utf-8"))
         result = cls()
         if (state["numeric_columns"] != result.numeric_columns
@@ -124,6 +130,7 @@ class FullPreprocessor:
         return result
 
     def category_sizes(self):
+        """Get each category count with IDs for missing and unseen values."""
         sizes = []
         for column in self.category_columns:
             sizes.append(len(self.vocabularies[column]) + 2)

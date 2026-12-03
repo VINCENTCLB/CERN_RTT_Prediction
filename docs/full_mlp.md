@@ -1,73 +1,83 @@
-# Full MLP baseline
+# Full MLP baseline: IPv4 /16 and IPv6 /24
 
-Run from the repository root:
+## Current setup
 
-```powershell
-python -m MLP.prepare --dataset-dir student_dataset --output-dir data/new_full_mlp
-python -m MLP.train --data-dir data/new_full_mlp --output-dir data/new_MLP-smoothl1
-python -m MLP.train --data-dir data/new_full_mlp --output-dir data/new_MLP-mae --loss mae
-python -m MLP.train --data-dir data/new_full_mlp --output-dir data/new_MLP-decay --loss mae --weight-decay 0.0001
-```
+The model uses one source IP prefix and one destination IP prefix. It uses
+IPv4 /16 and IPv6 /24 for both addresses. It also uses eight numeric inputs:
+signed-log start RTT, sine and cosine of UTC hour, sine and cosine of UTC
+weekday, log source port, log destination port, and a missing-start-RTT flag.
+The other nine categorical inputs are source and destination CRIC names and
+ASNs, application, experiment, activity, IP version, and reporting host.
 
-Preparation writes `source.parquet`, `preprocessor.json`, `preparation.json`, and
-aligned `*_features.parquet` and `*_targets.parquet` files for train, validation,
-and test. It refuses to overwrite an existing output directory. These local files
-are ignored by Git.
+The preparation step fits numeric scales, the target scale, and all 11
+category vocabularies on eligible training rows only. It gives missing and
+unseen categories separate IDs. It excludes zero or invalid end RTT labels.
+Train and validation labels must arrive by their split cutoff. The test split
+uses valid released labels.
 
-The model uses start RTT, UTC time, IP prefixes, ports, CRIC fields, application,
-experiment, activity, IP version, and reporting host. Numeric scaling, target
-scaling, and category vocabularies use eligible training rows only. Missing
-categories use ID 0; categories unseen in training use ID 1. Labels with zero or
-invalid end RTT are excluded. Train and validation labels must be available by
-their split cutoff; valid released test labels are evaluated after training.
-
-Training reads bounded Parquet batches on CPU. It saves `last.pt` after each
-epoch and `best.pt` when validation MAE improves. If interrupted, use:
+Run these commands from the repository root:
 
 ```powershell
-python -m MLP.train --data-dir data/new_full_mlp --output-dir data/new_MLP-smoothl1 --resume
+python -m MLP.prepare --dataset-dir student_dataset --output-dir data/full_mlp_16_24
+python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae --loss mae --epochs 12 --seed 42
 ```
 
-The saved runs are in `data/MLP-smoothl1/`, `data/MLP-mae/`, and
-`data/MLP-decay/`. `results.json` contains full validation and test MAE/RMSE for the MLP, zero
-change, and training-median predictions. Once results exist, use a new output
-directory for another run. The full dataset may take many hours on CPU.
-CRIC enrichment availability at prediction time and physical RTT units still
-need confirmation before interpreting this as a deployment result.
+Preparation saves the source data, preprocessing state, and aligned feature
+and target files in `data/full_mlp_16_24/`. Training uses CPU, batch size
+4096, Adam at 0.001, MAE loss, no dropout, and no weight decay. It saves
+`last.pt` after each epoch. It saves `best.pt` when full-validation MAE
+improves. After the final epoch, it scores the test split with `best.pt`.
+Validation and test metrics are in `data/MLP-16-24-mae/results.json`.
 
-## Loss comparison
+If training stops before it writes `results.json`, resume it with:
 
-On a fixed sample of 300,000 training rows and 92,413 validation rows, the
-32-unit model with all 15 categorical fields reached MAE 1.862 with MAE loss,
-compared with 1.945 using SmoothL1 loss. A 64-unit SmoothL1 model reached
-1.943; a model using only application, experiment, activity, and IP version
-reached 1.978. Samples were drawn from 24 random Parquet row groups per split.
-Only train and validation rows were used for this choice.
+```powershell
+python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae --loss mae --epochs 12 --seed 42 --resume
+```
 
-Full training selected the lowest validation MAE among eight epochs. The MAE
-loss model selected epoch 4. Results in the original RTT units:
+## Why we selected these prefixes
 
-| Model | Validation MAE | Validation RMSE | Test MAE | Test RMSE |
-| --- | ---: | ---: | ---: | ---: |
-| SmoothL1 MLP | 1.812 | 24.555 | 4.182 | 228.649 |
-| MAE MLP | 1.804 | 25.009 | 4.016 | 228.501 |
-| Zero change | 3.950 | 25.378 | 6.442 | 228.577 |
-| Training median | 3.204 | 25.186 | 5.235 | 228.509 |
+We tested seven IPv4/IPv6 prefix pairs on the same sample of 300,000
+training flows and 92,413 validation flows. Each pair used one prefix for
+the source and one for the destination. The model seed was 42. The trial
+used MAE loss, Adam at 0.001, weight decay 0.0001, batch size 4096, and
+12 epochs. We selected each pair's lowest validation MAE.
 
-The MAE model improves test MAE and slightly improves test RMSE over the
-original MLP. Validation RMSE is worse, so these metrics should stay separate
-when comparing models. The large gap between validation and test RMSE suggests
-rare test-label outliers; no test rows were used to select the MAE model.
+| IPv4 / IPv6 | Validation MAE |
+| --- | ---: |
+| /8 / /24 | 1.8111 |
+| /16 / /24 | **1.7977** |
+| /24 / /24 | 1.8150 |
+| /16 / /32 | 1.8097 |
+| /16 / /48 | 1.8065 |
+| /24 / /48 | 1.8030 |
+| /32 / /64 | 1.8278 |
 
-## Regularization sample
+IPv4 /16 and IPv6 /24 gave the lowest validation MAE in this sample test.
+The test split was not used. The saved trial results are historical: they
+were made before the current full-data layout changed.
 
-The sample training and validation MAE curves below show five settings from the
-regularization sweep. The CSV at `data/regularization_trials.csv` also records a
-combined dropout and weight-decay trial that is not shown in this figure.
+![Training and validation MAE for seven prefix pairs](figures/prefix_ablation.png)
 
-![Sample training and validation MAE for five regularization settings](figures/regularization_trials.png)
+## Why the full run has no regularization
 
-With Adam weight decay `0.0001`, the MAE model selected epoch 4 from six full
-epochs. Its validation MAE/RMSE were 1.787/24.905 and its test MAE/RMSE were
-3.989/228.513. The weight-decay sweep is in `MLP/experiments/regularization.py`;
-the full run's checkpoints, logs and plots are in `data/MLP-decay/`.
+We used the same sample for six regularization settings. Each setting used
+MAE loss, Adam at 0.001, batch size 4096, and 12 epochs. We used seeds
+42, 43, and 44. The table shows the mean of the best validation MAE from
+each seed.
+
+| Setting | Three-seed mean validation MAE |
+| --- | ---: |
+| None | **1.8075** |
+| Dropout 0.1 | 1.8197 |
+| Dropout 0.3 | 1.8419 |
+| Weight decay 0.0001 | 1.8102 |
+| Weight decay 0.001 | 1.8213 |
+| Dropout 0.1 and weight decay 0.0001 | 1.8190 |
+
+No regularization gave the lowest mean validation MAE. Its lead over
+weight decay 0.0001 was 0.0027 RTT units. The test split was not used.
+These saved sample results are historical. We did not rerun them with the
+current full-data preprocessing state.
+
+![Three-seed mean training and validation MAE](figures/regularization_trials.png)

@@ -1,3 +1,5 @@
+"""Read matched feature and target batches from Parquet files."""
+
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -6,6 +8,7 @@ import torch
 
 class LabeledBatches:
     def __init__(self, directory, split, num_features, category_sizes):
+        """Open the feature and target files and check that their rows match."""
         self.features = pq.ParquetFile(directory / f"{split}_features.parquet")
         self.targets = pq.ParquetFile(directory / f"{split}_targets.parquet")
         self.num_features = num_features
@@ -25,10 +28,12 @@ class LabeledBatches:
         self.count = self.features.metadata.num_rows
 
     def close(self):
+        """Close the feature and target files."""
         self.features.close()
         self.targets.close()
 
     def batches(self, batch_size, shuffle=False, seed=42):
+        """Read matched rows in batches and shuffle them when requested."""
         groups = np.arange(self.features.num_row_groups)
         random = np.random.default_rng(seed)
         if shuffle:
