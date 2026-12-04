@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 from MLP.batches import LabeledBatches
-from MLP.preprocessor import FullPreprocessor
+from processing.preprocessor import FullPreprocessor
 from MLP.model import MLP
 
 

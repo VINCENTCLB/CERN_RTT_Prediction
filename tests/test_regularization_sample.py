@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from MLP.experiments.regularization import TRIALS, aggregate_seeds
-from MLP.preprocessor import FullPreprocessor
+from processing.preprocessor import FullPreprocessor
 
 
 ROOT = Path(__file__).resolve().parents[1]

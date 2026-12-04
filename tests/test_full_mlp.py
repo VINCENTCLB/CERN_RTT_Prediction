@@ -10,7 +10,7 @@ import pyarrow.parquet as pq
 
 from MLP.prepare import FullDataPreparation
 from MLP.batches import LabeledBatches
-from MLP.preprocessor import FullPreprocessor
+from processing.preprocessor import FullPreprocessor
 from MLP.train import FullMlpRun
 
 

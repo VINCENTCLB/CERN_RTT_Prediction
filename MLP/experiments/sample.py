@@ -5,7 +5,7 @@ import pandas as pd
 import torch
 
 from MLP.model import MLP
-from MLP.preprocessor import FullPreprocessor
+from processing.preprocessor import FullPreprocessor
 from processing.ip_addresses import IpPrefixes
 
 

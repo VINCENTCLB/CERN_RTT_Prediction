@@ -23,13 +23,13 @@ CERN_RTT_Prediction/
 │   ├── model.py  
 │   ├── prepare.py              # build the full train, validation, and test data
 │   ├── prepare_sample.py       # select raw flows for the sample experiments
-│   ├── preprocessor.py         # fit training-only scales and category vocabularies;
-│   │                           # transform flows into model inputs
 │   └── train.py  
 └── processing/
     ├── feature_builder.py     # filter eligible flows and extract source features and labels
     ├── flow_data.py           # open raw flows and read the UTC split boundaries
     ├── ip_addresses.py        # convert IP addresses to IPv4 and IPv6 specific prefixes
+    ├── preprocessor.py         # fit training-only scales and category vocabularies;
+    │                           # transform flows into model inputs
     └── zero_rtt_audit.py      # report zero final RTT values (suspicious)
 
 ```
