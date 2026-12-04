@@ -12,4 +12,24 @@ python -m tiny_jepa.prepare --help
 python -m tiny_jepa.run --help
 ```
 
-See `docs/full_mlp.md` and `docs/kora_preprocessing_jepa.md` for setup and data rules.
+```mark
+CERN_RTT_Prediction/
+├── MLP/
+│   ├── experiments/
+│   │   ├── prefix_ablation.py  # compare IPv4/IPv6 prefix pairs on the sample
+│   │   ├── regularization.py   # compare regularization
+│   │   └── sample.py           # shared sample training, scoring, and plotting code
+│   ├── batches.py              # read prepared Parquet data in training batches
+│   ├── model.py  
+│   ├── prepare.py              # build the full train, validation, and test data
+│   ├── prepare_sample.py       # select raw flows for the sample experiments
+│   ├── preprocessor.py         # fit training-only scales and category vocabularies;
+│   │                           # transform flows into model inputs
+│   └── train.py  
+└── processing/
+    ├── feature_builder.py     # filter eligible flows and extract source features and labels
+    ├── flow_data.py           # open raw flows and read the UTC split boundaries
+    ├── ip_addresses.py        # convert IP addresses to IPv4 and IPv6 specific prefixes
+    └── zero_rtt_audit.py      # report zero final RTT values (suspicious)
+
+```
