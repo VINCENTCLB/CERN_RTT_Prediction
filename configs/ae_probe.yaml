@@ -1,0 +1,6 @@
+lr: 0.003
+weight_decay: 0.00001
+hidden_width: 32
+batch_size: 128
+epochs: 8
+patience: 3
