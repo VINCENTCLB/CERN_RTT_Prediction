@@ -1,0 +1,854 @@
+"""Modular execution pipeline for JEPA pretraining, delta_rtt fine-tuning, and evaluation."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import sys
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+import torch
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable
+from architecture.model import ftransformer_tiny, netflow_predictor
+from MLP.prepare import FullDataPreparation
+from MLP.prepare_sample import prepare_sample
+from processing.feature_builder import FeatureBuilder
+from processing.preprocessor import FullPreprocessor
+from T_JEPA.batch_JEPA import LabeledBatches
+from T_JEPA.JEPA import JEPA
+from T_JEPA.plotting import JepaPlotter
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+MaskSamplerFn = Callable[[int, int, torch.device], tuple[torch.Tensor, torch.Tensor]]
+
+
+def default_disjoint_mask_sampler(
+    num_ctx: int, num_tgt: int
+) -> MaskSamplerFn:
+    """Create a per-sample disjoint column mask sampler for (B, num_tokens)."""
+
+    def _sample(batch_size: int, num_tokens: int, device: torch.device):
+        if num_ctx < 1 or num_tgt < 1 or num_ctx + num_tgt > num_tokens:
+            raise ValueError(
+                f"Invalid mask counts num_ctx={num_ctx}, num_tgt={num_tgt} for num_tokens={num_tokens}"
+            )
+        ctx_masks = torch.zeros((batch_size, num_ctx), dtype=torch.long, device=device)
+        tgt_masks = torch.zeros((batch_size, num_tgt), dtype=torch.long, device=device)
+        for idx in range(batch_size):
+            perm = torch.randperm(num_tokens, device=device)
+            ctx_masks[idx] = torch.sort(perm[:num_ctx]).values
+            tgt_masks[idx] = torch.sort(perm[num_ctx : num_ctx + num_tgt]).values
+        return ctx_masks, tgt_masks
+
+    return _sample
+
+@dataclass
+class JepaExperimentConfig:
+    """All tunable hyperparameters and paths for a modular JEPA experiment."""
+
+    output_dir: Path
+
+    # Data sources: either supply an existing `prepared_dir` with {split}_features.parquet &
+    # {split}_targets.parquet, or supply `dataset_dir` to prepare sample/full data into `prepared_dir`.
+    prepared_dir: Path | None = None
+    dataset_dir: Path | None = None
+    use_sample_prep: bool = True
+    sample_train_rows: int = 2000
+    sample_val_rows: int = 500
+    sample_hash_threshold: int = 100
+
+    # Batching & general training
+    batch_size: int = 256
+    seed: int = 42
+    patience: int = 3
+    max_eval_train_batches: int | None = 128
+    device: str = "auto"
+    save_plots: bool = True
+
+    # Encoder & predictor architecture hyperparameters
+    encoder_variant: str = "tiny"
+    encoder_depth: int = 2
+    predictor_embed_dim: int = 48
+    predictor_depth: int = 2
+    predictor_num_heads: int = 4
+    head_hidden_dim: int = 128
+
+    # Phase 1: JEPA pretraining hyperparameters
+    pretrain_epochs: int = 2
+    pretrain_lr: float = 1e-3
+    pretrain_weight_decay: float = 0.0
+    context_ratio: float = 0.6
+    target_ratio: float = 0.4
+    ema_tau: float = 0.996
+    ema_tau_end: float | None = 0.999
+    loss_type: str = "smooth_l1"
+    huber_beta: float = 1.0
+    normalize_targets: bool = True
+    log_collapse_every: int = 10
+
+    # Phase 2: Downstream delta_rtt fine-tuning / probing hyperparameters
+    finetune_epochs: int = 2
+    head_lr: float = 1e-3
+    encoder_lr: float = 1e-4
+    finetune_weight_decay: float = 0.0
+    freeze_encoder: bool = True
+    use_target_encoder: bool = True
+
+    # Optional custom callables for advanced experimentation
+    encoder_builder: Callable[[list[int], int], torch.nn.Module] | None = field(
+        default=None, repr=False
+    )
+    predictor_builder: Callable[[int, int], torch.nn.Module] | None = field(
+        default=None, repr=False
+    )
+    mask_sampler: MaskSamplerFn | None = field(default=None, repr=False)
+
+
+class JepaPipelineRunner:
+    """Encapsulates data preparation, Phase 1 pretraining, Phase 2 fine-tuning, and evaluation."""
+
+    def __init__(self, config: JepaExperimentConfig):
+        self.config = config
+        self.output_dir = Path(config.output_dir).expanduser().resolve()
+        self.device = self._resolve_device(config.device)
+        self.preprocessor: FullPreprocessor | None = None
+        self.preprocessor_hash: str | None = None
+        self.model: JEPA | None = None
+        self.loaders: dict[str, LabeledBatches] = {}
+        self.plotter = JepaPlotter(self.output_dir / "plots") if config.save_plots else None
+        
+    @staticmethod
+    def _resolve_device(device_pref: str) -> torch.device:
+        if device_pref == "auto":
+            return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        return torch.device(device_pref)
+
+    @staticmethod
+    def _write_split_parquet(
+        frame: pd.DataFrame,
+        preprocessor: FullPreprocessor,
+        out_dir: Path,
+        split: str,
+        include_targets: bool = True,
+    ) -> int:
+        numbers, categories = preprocessor.transform(frame)
+        numbers = np.asarray(numbers, dtype=np.float32)
+        categories = np.asarray(categories, dtype=np.int64)
+        n_rows = len(frame)
+        row_ids = pa.array(np.arange(n_rows, dtype=np.int64))
+
+        feat_schema = pa.schema([
+            ("row_id", pa.int64()),
+            ("x_num", pa.list_(pa.float32(), numbers.shape[1])),
+            ("x_cat", pa.list_(pa.int64(), categories.shape[1])),
+        ])
+        with pq.ParquetWriter(out_dir / f"{split}_features.parquet", feat_schema) as writer:
+            writer.write_table(
+                pa.table({
+                    "row_id": row_ids,
+                    "x_num": pa.FixedSizeListArray.from_arrays(
+                        pa.array(numbers.reshape(-1), type=pa.float32()), numbers.shape[1]
+                    ),
+                    "x_cat": pa.FixedSizeListArray.from_arrays(
+                        pa.array(categories.reshape(-1), type=pa.int64()), categories.shape[1]
+                    ),
+                })
+            )
+
+        if include_targets and "delta_rtt" in frame.columns:
+            tgt_schema = pa.schema([("row_id", pa.int64()), ("y", pa.float64())])
+            with pq.ParquetWriter(out_dir / f"{split}_targets.parquet", tgt_schema) as writer:
+                writer.write_table(
+                    pa.table({
+                        "row_id": row_ids,
+                        "y": pa.array(
+                            frame["delta_rtt"].to_numpy(dtype=np.float64), type=pa.float64()
+                        ),
+                    })
+                )
+        return n_rows
+
+    def prepare_cache(self) -> Path:
+        """Use an existing prepared cache or build one from dataset_dir."""
+        cfg = self.config
+        if cfg.prepared_dir is not None:
+            prep_dir = Path(cfg.prepared_dir).expanduser().resolve()
+            has_train = (prep_dir / "train_features.parquet").exists() and (
+                prep_dir / "preprocessor.json"
+            ).exists()
+            if has_train:
+                return prep_dir
+        else:
+            prep_dir = self.output_dir / "prepared_cache"
+
+        if cfg.dataset_dir is None:
+            raise ValueError(
+                "Provide `prepared_dir` with existing features/preprocessor or `dataset_dir` to prepare data."
+            )
+
+        dataset_dir = Path(cfg.dataset_dir).expanduser().resolve()
+        if prep_dir.exists() and any(prep_dir.iterdir()):
+            raise ValueError(f"Cache directory is not empty: {prep_dir}")
+        prep_dir.mkdir(parents=True, exist_ok=True)
+
+        if not cfg.use_sample_prep:
+            FullDataPreparation(dataset_dir, prep_dir).run()
+            return prep_dir
+
+        raw_sample_dir = self.output_dir / "raw_sample"
+        if raw_sample_dir.exists() and any(raw_sample_dir.iterdir()):
+            raise ValueError(f"Sample directory is not empty: {raw_sample_dir}")
+        prepare_sample(
+            dataset_dir=dataset_dir,
+            output_dir=raw_sample_dir,
+            train_rows=cfg.sample_train_rows,
+            validation_rows=cfg.sample_val_rows,
+            threshold=cfg.sample_hash_threshold,
+            seed=cfg.seed,
+        )
+
+        train_df = pq.read_table(raw_sample_dir / "train.parquet").to_pandas()
+        val_df = pq.read_table(raw_sample_dir / "validation.parquet").to_pandas()
+        train_df["split"] = "train"
+        val_df["split"] = "validation"
+
+        combined_raw_path = self.output_dir / "_sample_with_split.parquet"
+        source_path = prep_dir / "source.parquet"
+        pq.write_table(
+            pa.Table.from_pandas(pd.concat([train_df, val_df], ignore_index=True), preserve_index=False),
+            combined_raw_path,
+        )
+
+        # Build derived columns (such as hour_utc) required by FullPreprocessor.fit
+        builder = FeatureBuilder(dataset_dir.parent)
+        try:
+            builder.build(output=source_path, eligible_only=False)
+        finally:
+            builder.data.con.close()
+
+        preprocessor = FullPreprocessor()
+        preprocessor.fit(source_path)
+        preprocessor.save(prep_dir / "preprocessor.json")
+
+        built_df = pq.read_table(source_path).to_pandas()
+        counts = {}
+        for split in ("train", "validation"):
+            split_frame = built_df[built_df["split"] == split].reset_index(drop=True)
+            counts[split] = self._write_split_parquet(
+                split_frame, preprocessor, prep_dir, split, include_targets=True
+            )
+
+        (prep_dir / "preparation.json").write_text(
+            json.dumps(
+                {
+                    "counts": counts,
+                    "numeric_columns": preprocessor.numeric_columns,
+                    "category_columns": preprocessor.category_columns,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return prep_dir
+
+    def _open_loaders(self, prep_dir: Path) -> None:
+        assert self.preprocessor is not None
+        num_features = len(self.preprocessor.numeric_columns)
+        category_sizes = self.preprocessor.category_sizes()
+        meta_path = prep_dir / "preparation.json"
+        expected_counts = (
+            json.loads(meta_path.read_text(encoding="utf-8")).get("counts", {})
+            if meta_path.exists()
+            else {}
+        )
+
+        self.close()
+        for split in ("train", "validation", "test"):
+            feat_file = prep_dir / f"{split}_features.parquet"
+            tgt_file = prep_dir / f"{split}_targets.parquet"
+            if not feat_file.exists():
+                continue
+            has_targets = tgt_file.exists()
+            loader = LabeledBatches(
+                prep_dir, split, num_features, category_sizes, include_targets=has_targets
+            )
+            if split in expected_counts and loader.count != expected_counts[split]:
+                loader.close()
+                raise ValueError(f"Prepared {split} count does not match metadata")
+            self.loaders[split] = loader
+
+    def close(self) -> None:
+        """Close all open Parquet batch readers."""
+        for loader in self.loaders.values():
+            loader.close()
+        self.loaders.clear()
+
+    def build_model(self, total_pretrain_steps: int) -> JEPA:
+        """Instantiate context encoder, predictor, and JEPA wrapper from config."""
+        assert self.preprocessor is not None
+        cfg = self.config
+        cat_cardinalities = self.preprocessor.category_sizes()
+        num_continuous = len(self.preprocessor.numeric_columns)
+
+        if cfg.encoder_builder is not None:
+            context_encoder = cfg.encoder_builder(cat_cardinalities, num_continuous)
+        else:
+            if cfg.encoder_variant != "tiny":
+                raise ValueError(f"Unsupported encoder_variant '{cfg.encoder_variant}'")
+            context_encoder = ftransformer_tiny(
+                cat_cardinalities=cat_cardinalities,
+                num_continuous=num_continuous,
+                depth=cfg.encoder_depth,
+            )
+
+        if cfg.predictor_builder is not None:
+            predictor = cfg.predictor_builder(
+                context_encoder.num_tokens, context_encoder.embed_dim
+            )
+        else:
+            predictor = netflow_predictor(
+                num_tokens=context_encoder.num_tokens,
+                embed_dim=context_encoder.embed_dim,
+                predictor_embed_dim=cfg.predictor_embed_dim,
+                depth=cfg.predictor_depth,
+                num_heads=cfg.predictor_num_heads,
+            )
+
+        if not hasattr(predictor, "num_tokens"):
+            predictor.num_tokens = context_encoder.num_tokens
+        if not hasattr(predictor, "embed_dim"):
+            predictor.embed_dim = context_encoder.embed_dim
+
+        model = JEPA(
+            context_encoder=context_encoder,
+            predictor=predictor,
+            ema_tau=cfg.ema_tau,
+            ema_tau_end=cfg.ema_tau_end,
+            total_steps=max(1, total_pretrain_steps),
+            loss_type=cfg.loss_type,
+            huber_beta=cfg.huber_beta,
+            normalize_targets=cfg.normalize_targets,
+            head_hidden_dim=cfg.head_hidden_dim,
+        ).to(self.device)
+        return model
+
+    def _get_mask_sampler(self, num_tokens: int) -> MaskSamplerFn:
+        if self.config.mask_sampler is not None:
+            return self.config.mask_sampler
+        num_ctx = max(1, int(self.config.context_ratio * num_tokens))
+        num_tgt = max(1, min(num_tokens - num_ctx, int(round(self.config.target_ratio * num_tokens))))
+        if num_ctx + num_tgt > num_tokens:
+            num_tgt = max(1, num_tokens - num_ctx)
+        return default_disjoint_mask_sampler(num_ctx=num_ctx, num_tgt=num_tgt)
+
+    def _unscale_predictions(self, scaled_preds: np.ndarray) -> np.ndarray:
+        assert self.preprocessor is not None
+        center = getattr(self.preprocessor, "target_center", 0.0)
+        scale = getattr(self.preprocessor, "target_scale", 1.0)
+        return scaled_preds * scale + center
+
+    def _scale_targets(self, raw_targets: np.ndarray) -> np.ndarray:
+        assert self.preprocessor is not None
+        center = getattr(self.preprocessor, "target_center", 0.0)
+        scale = getattr(self.preprocessor, "target_scale", 1.0)
+        safe_scale = scale if scale != 0 else 1.0
+        return (raw_targets - center) / safe_scale
+
+    def pretrain(self, log_dir: Path) -> list[dict]:
+        """Phase 1: Self-supervised masked latent pretraining on train split."""
+        assert self.model is not None
+        cfg = self.config
+        train_loader = self.loaders["train"]
+        sampler = self._get_mask_sampler(self.model.num_tokens)
+
+        optimizer = torch.optim.AdamW(
+            list(self.model.context_encoder.parameters()) + list(self.model.predictor.parameters()),
+            lr=cfg.pretrain_lr,
+            weight_decay=cfg.pretrain_weight_decay,
+        )
+
+        metrics_history: list[dict] = []
+        global_step = 0
+
+        for epoch in range(cfg.pretrain_epochs):
+            batch_csv = log_dir / f"pretrain_batches_epoch_{epoch + 1}.csv"
+            total_loss = 0.0
+            total_rows = 0
+            last_collapse: dict[str, float] | None = None
+            last_tau = cfg.ema_tau
+
+            with batch_csv.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["epoch", "step", "rows", "loss", "ema_tau"])
+
+                for step, (x_num, x_cat, _) in enumerate(
+                    train_loader.batches(cfg.batch_size, shuffle=True, seed=cfg.seed + epoch),
+                    start=1,
+                ):
+                    x_cont_t = x_num.to(self.device)
+                    x_cat_t = x_cat.to(self.device).long()
+                    ctx_masks, tgt_masks = sampler(
+                        x_cont_t.size(0), self.model.num_tokens, self.device
+                    )
+
+                    optimizer.zero_grad()
+                    out = self.model.pretrain_step(
+                        x_cat=x_cat_t,
+                        x_cont=x_cont_t,
+                        ctx_masks=ctx_masks,
+                        tgt_masks=tgt_masks,
+                        step=global_step,
+                        update_ema=True,
+                        log_collapse=(cfg.log_collapse_every > 0 and step % cfg.log_collapse_every == 0),
+                    )
+                    loss_tensor = out["loss"]
+                    if not torch.isfinite(loss_tensor):
+                        raise RuntimeError("Non-finite JEPA pretraining loss encountered")
+                    loss_tensor.backward()
+                    optimizer.step()
+
+                    rows = x_cont_t.size(0)
+                    loss_val = float(loss_tensor.item())
+                    last_tau = float(out["ema_tau"])
+                    if "collapse" in out:
+                        last_collapse = out["collapse"]
+
+                    writer.writerow([epoch + 1, step, rows, loss_val, last_tau])
+                    total_loss += loss_val * rows
+                    total_rows += rows
+                    global_step += 1
+
+            val_loss = None
+            val_collapse = None
+            if "validation" in self.loaders:
+                self.model.context_encoder.eval()
+                self.model.predictor.eval()
+                self.model.target_encoder.eval()
+                v_loss_sum, v_rows = 0.0, 0
+                with torch.no_grad():
+                    for vx_num, vx_cat, _ in self.loaders["validation"].batches(
+                        cfg.batch_size, shuffle=False
+                    ):
+                        vx_cont_t = vx_num.to(self.device)
+                        vx_cat_t = vx_cat.to(self.device).long()
+                        v_ctx, v_tgt = sampler(vx_cont_t.size(0), self.model.num_tokens, self.device)
+                        v_out = self.model.pretrain_step(
+                            x_cat=vx_cat_t,
+                            x_cont=vx_cont_t,
+                            ctx_masks=v_ctx,
+                            tgt_masks=v_tgt,
+                            step=global_step,
+                            update_ema=False,
+                            log_collapse=True,
+                        )
+                        v_loss_sum += float(v_out["loss"].item()) * vx_cont_t.size(0)
+                        v_rows += vx_cont_t.size(0)
+                        val_collapse = v_out.get("collapse")
+                val_loss = v_loss_sum / max(1, v_rows)
+            record = {
+                "epoch": epoch + 1,
+                "loss": total_loss / max(1, total_rows),
+                "ema_tau": last_tau,
+                "collapse": last_collapse,
+                "val_loss": val_loss,
+                "val_collapse": val_collapse,
+            }
+            metrics_history.append(record)
+            print(
+                f"[Pretrain] epoch={epoch + 1}/{cfg.pretrain_epochs} "
+                f"loss={record['loss']:.4f} collapse={last_collapse}"
+            )
+
+        return metrics_history
+
+    def evaluate_split(
+        self,
+        split: str,
+        writer: csv.writer | None = None,
+        epoch: int | None = None,
+        phase: str | None = None,
+        max_batches: int | None = None,
+    ) -> dict[str, dict[str, float]]:
+        """Evaluate JEPA delta_rtt predictions against zero_change and training_median baselines."""
+        assert self.model is not None and self.preprocessor is not None
+        loader = self.loaders.get(split)
+        if loader is None or not loader.include_targets:
+            raise ValueError(f"Split '{split}' is unavailable or lacks targets for evaluation")
+
+        totals = {
+            "jepa": [0.0, 0.0],
+            "zero_change": [0.0, 0.0],
+            "training_median": [0.0, 0.0],
+        }
+        count = 0
+        center = getattr(self.preprocessor, "target_center", 0.0)
+
+        for batch_idx, (x_num, x_cat, labels) in enumerate(
+            loader.batches(self.config.batch_size, shuffle=max_batches is not None, seed=self.config.seed),
+            start=1,
+        ):
+            if labels is None:
+                continue
+            raw_labels = np.asarray(labels, dtype=np.float64)
+            scaled_preds = (
+                self.model.predict_delta_rtt(
+                    x_cat=x_cat.to(self.device).long(),
+                    x_cont=x_num.to(self.device),
+                    use_target_encoder=self.config.use_target_encoder,
+                )
+                .detach()
+                .cpu()
+                .numpy()
+            )
+            jepa_preds = self._unscale_predictions(scaled_preds)
+            preds_by_model = {
+                "jepa": jepa_preds,
+                "zero_change": np.zeros_like(raw_labels),
+                "training_median": np.full_like(raw_labels, center),
+            }
+            for name, pred_vals in preds_by_model.items():
+                err = pred_vals - raw_labels
+                totals[name][0] += float(np.abs(err).sum())
+                totals[name][1] += float(np.square(err).sum())
+
+            count += len(raw_labels)
+            if writer is not None:
+                abs_err = np.abs(jepa_preds - raw_labels)
+                writer.writerow([
+                    epoch,
+                    phase,
+                    batch_idx,
+                    len(raw_labels),
+                    float(abs_err.mean()),
+                    float(np.sqrt(np.square(abs_err).mean())),
+                ])
+            if max_batches is not None and batch_idx >= max_batches:
+                break
+
+        denom = max(1, count)
+        return {
+            name: {"mae": abs_sum / denom, "rmse": (sq_sum / denom) ** 0.5}
+            for name, (abs_sum, sq_sum) in totals.items()
+        }
+
+    def save_checkpoint(self, path: Path, epoch: int, best_mae: float) -> None:
+        """Persist JEPA state dict, optimizer state, and metadata atomically."""
+        assert self.model is not None and self.preprocessor_hash is not None
+        state = {
+            "epoch": epoch,
+            "best_mae": best_mae,
+            "preprocessor_hash": self.preprocessor_hash,
+            "config": {
+                k: str(v) if isinstance(v, Path) else v
+                for k, v in asdict(self.config).items()
+                if not callable(v)
+            },
+            "model": self.model.state_dict(),
+        }
+        tmp_path = path.with_suffix(".tmp")
+        torch.save(state, tmp_path)
+        tmp_path.replace(path)
+
+    def load_checkpoint(self, path: Path) -> tuple[int, float]:
+        """Restore a saved JEPA checkpoint after validating preprocessing compatibility."""
+        assert self.model is not None and self.preprocessor_hash is not None
+        state = torch.load(path, map_location=self.device, weights_only=False)
+        if state.get("preprocessor_hash") != self.preprocessor_hash:
+            raise ValueError("Checkpoint preprocessor_hash does not match active dataset")
+        self.model.load_state_dict(state["model"])
+        return int(state["epoch"]), float(state["best_mae"])
+
+    def finetune_and_evaluate(self, log_dir: Path, resume: bool = False) -> dict:
+        """Phase 2 & 3: Supervised delta_rtt training, validation selection, and test evaluation."""
+        assert self.model is not None
+        cfg = self.config
+        if cfg.patience < 0:
+            raise ValueError("patience must be non-negative")
+
+        last_path = log_dir / "last.pt"
+        best_path = log_dir / "best.pt"
+        history_path = log_dir / "history.json"
+        results_path = log_dir / "results.json"
+
+        if results_path.exists():
+            raise ValueError("Run already has results.json; choose a new output directory")
+        if not resume and (last_path.exists() or best_path.exists()):
+            raise ValueError("Checkpoints already exist; choose a new directory or set resume=True")
+
+        epoch_done = 0
+        best_mae = float("inf")
+        history: list[dict] = []
+
+        if resume:
+            epoch_done, best_mae = self.load_checkpoint(last_path)
+            if history_path.exists():
+                history = json.loads(history_path.read_text(encoding="utf-8"))
+
+        param_groups = [{"params": self.model.rtt_head.parameters(), "lr": cfg.head_lr}]
+        if not cfg.freeze_encoder:
+            active_enc = (
+                self.model.target_encoder if cfg.use_target_encoder else self.model.context_encoder
+            )
+            param_groups.append({"params": active_enc.parameters(), "lr": cfg.encoder_lr})
+
+        optimizer = torch.optim.AdamW(param_groups, weight_decay=cfg.finetune_weight_decay)
+
+        epochs_without_improvement = 0
+        stopped_early = False
+        has_val = "validation" in self.loaders and self.loaders["validation"].include_targets
+
+        for epoch in range(epoch_done, cfg.finetune_epochs):
+            batch_csv = log_dir / f"finetune_batches_epoch_{epoch + 1}.csv"
+            train_abs = 0.0
+            train_sq = 0.0
+            train_rows = 0
+
+            with batch_csv.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["epoch", "phase", "batch", "rows", "mae", "rmse"])
+
+                for batch_idx, (x_num, x_cat, labels) in enumerate(
+                    self.loaders["train"].batches(
+                        cfg.batch_size, shuffle=True, seed=cfg.seed + 1000 + epoch
+                    ),
+                    start=1,
+                ):
+                    if labels is None:
+                        continue
+                    raw_labels = np.asarray(labels, dtype=np.float64)
+                    scaled_targets = torch.from_numpy(
+                        self._scale_targets(raw_labels).astype(np.float32)
+                    ).to(self.device)
+
+                    optimizer.zero_grad()
+                    ft_out = self.model.finetune_step(
+                        x_cat=x_cat.to(self.device).long(),
+                        x_cont=x_num.to(self.device),
+                        target_delta_rtt=scaled_targets,
+                        use_target_encoder=cfg.use_target_encoder,
+                        freeze_encoder=cfg.freeze_encoder,
+                    )
+                    loss_tensor = ft_out["loss"]
+                    if not torch.isfinite(loss_tensor):
+                        raise RuntimeError("Non-finite fine-tuning loss encountered")
+                    loss_tensor.backward()
+                    optimizer.step()
+
+                    unscaled_pred = self._unscale_predictions(
+                        ft_out["pred_delta_rtt"].detach().cpu().numpy()
+                    )
+                    err = unscaled_pred - raw_labels
+                    batch_mae = float(np.abs(err).mean())
+                    batch_rmse = float(np.sqrt(np.square(err).mean()))
+                    rows = len(raw_labels)
+
+                    writer.writerow([epoch + 1, "train_step", batch_idx, rows, batch_mae, batch_rmse])
+                    train_abs += float(np.abs(err).sum())
+                    train_sq += float(np.square(err).sum())
+                    train_rows += rows
+
+                train_eval = self.evaluate_split(
+                    "train",
+                    writer=writer,
+                    epoch=epoch + 1,
+                    phase="train_eval",
+                    max_batches=cfg.max_eval_train_batches,
+                )
+                val_metrics = (
+                    self.evaluate_split("validation", writer=writer, epoch=epoch + 1, phase="validation")
+                    if has_val
+                    else None
+                )
+
+            train_step_summary = {
+                "mae": train_abs / max(1, train_rows),
+                "rmse": (train_sq / max(1, train_rows)) ** 0.5,
+            }
+
+            current_metric = (
+                val_metrics["jepa"]["mae"] if val_metrics is not None else train_step_summary["mae"]
+            )
+            if current_metric < best_mae:
+                best_mae = current_metric
+                epochs_without_improvement = 0
+                self.save_checkpoint(best_path, epoch + 1, best_mae)
+            else:
+                epochs_without_improvement += 1
+
+            self.save_checkpoint(last_path, epoch + 1, best_mae)
+            history.append({
+                "epoch": epoch + 1,
+                "train_step": train_step_summary,
+                "train_eval": train_eval["jepa"],
+                "validation": val_metrics["jepa"] if val_metrics is not None else None,
+            })
+            history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+            # plot 
+            if self.plotter is not None:
+                self.plotter.plot_finetuning(
+                    history, best_epoch=best_epoch if best_path.exists() else None, freeze_encoder=cfg.freeze_encoder
+                )
+            print(f"[Finetune] epoch={epoch + 1}/{cfg.finetune_epochs} metric_mae={current_metric:.4f}")
+
+            if cfg.patience and epochs_without_improvement >= cfg.patience:
+                stopped_early = True
+                break
+
+        if best_path.exists():
+            best_epoch, _ = self.load_checkpoint(best_path)
+        else:
+            best_epoch = history[-1]["epoch"] if history else epoch_done
+
+        results: dict = {
+            "rows": {split: reader.count for split, reader in self.loaders.items()},
+            "best_epoch": best_epoch,
+            "stopped_epoch": history[-1]["epoch"] if history else epoch_done,
+            "stop_reason": "early_stopping" if stopped_early else "max_epochs",
+            "config": {
+                k: str(v) if isinstance(v, Path) else v
+                for k, v in asdict(cfg).items()
+                if not callable(v)
+            },
+        }
+        if has_val:
+            results["validation"] = self.evaluate_split("validation")
+        if "test" in self.loaders and self.loaders["test"].include_targets:
+            results["test"] = self.evaluate_split("test")
+
+        results_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        if self.plotter is not None:
+            self.plotter.plot_inference_baselines(results)
+        print(json.dumps(results, indent=2))
+        return results
+
+    def run(self, resume: bool = False) -> dict:
+        """Execute full JEPA workflow: prepare -> pretrain -> finetune & evaluate."""
+        torch.manual_seed(self.config.seed)
+        np.random.seed(self.config.seed)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            prep_dir = self.prepare_cache()
+            prep_file = prep_dir / "preprocessor.json"
+            self.preprocessor = FullPreprocessor.load(prep_file)
+            self.preprocessor_hash = hashlib.sha256(prep_file.read_bytes()).hexdigest()
+            self._open_loaders(prep_dir)
+
+            estimated_batches = max(
+                1,
+                (self.loaders["train"].count + self.config.batch_size - 1)
+                // self.config.batch_size,
+            )
+            total_pretrain_steps = self.config.pretrain_epochs * estimated_batches
+            self.model = self.build_model(total_pretrain_steps=total_pretrain_steps)
+
+            pretrain_history = self.pretrain(self.output_dir)
+            (self.output_dir / "pretrain_history.json").write_text(
+                json.dumps(pretrain_history, indent=2), encoding="utf-8"
+            )
+            if self.plotter is not None:
+                self.plotter.plot_pretraining(pretrain_history)
+            return self.finetune_and_evaluate(self.output_dir, resume=resume)
+        finally:
+            self.close()
+
+
+def parse_args() -> JepaExperimentConfig:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--prepared-dir", type=Path, default=None)
+    parser.add_argument("--dataset-dir", type=Path, default=None)
+    parser.add_argument("--full-prep", action="store_true", help="Use prepare.py full flow instead of sample")
+    parser.add_argument("--sample-train-rows", type=int, default=2000)
+    parser.add_argument("--sample-val-rows", type=int, default=500)
+    parser.add_argument("--sample-hash-threshold", type=int, default=100)
+
+    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--patience", type=int, default=3)
+    parser.add_argument("--device", type=str, default="auto")
+
+    parser.add_argument("--encoder-depth", type=int, default=2)
+    parser.add_argument("--predictor-embed-dim", type=int, default=48)
+    parser.add_argument("--predictor-depth", type=int, default=2)
+    parser.add_argument("--predictor-num-heads", type=int, default=4)
+    parser.add_argument("--head-hidden-dim", type=int, default=128)
+
+    parser.add_argument("--pretrain-epochs", type=int, default=2)
+    parser.add_argument("--pretrain-lr", type=float, default=1e-3)
+    parser.add_argument("--pretrain-weight-decay", type=float, default=0.0)
+    parser.add_argument("--context-ratio", type=float, default=0.6)
+    parser.add_argument("--target-ratio", type=float, default=0.4)
+    parser.add_argument("--ema-tau", type=float, default=0.996)
+    parser.add_argument("--ema-tau-end", type=float, default=0.999)
+    parser.add_argument("--loss-type", choices=("smooth_l1", "mse", "l1"), default="smooth_l1")
+    parser.add_argument("--huber-beta", type=float, default=1.0)
+    parser.add_argument("--no-normalize-targets", action="store_true")
+
+    parser.add_argument("--finetune-epochs", type=int, default=2)
+    parser.add_argument("--head-lr", type=float, default=1e-3)
+    parser.add_argument("--encoder-lr", type=float, default=1e-4)
+    parser.add_argument("--finetune-weight-decay", type=float, default=0.0)
+    parser.add_argument("--unfreeze-encoder", action="store_true")
+    parser.add_argument("--use-context-encoder", action="store_true")
+    parser.add_argument("--resume", action="store_true")
+
+    args = parser.parse_args()
+    cfg = JepaExperimentConfig(
+        output_dir=args.output_dir,
+        prepared_dir=args.prepared_dir,
+        dataset_dir=args.dataset_dir,
+        use_sample_prep=not args.full_prep,
+        sample_train_rows=args.sample_train_rows,
+        sample_val_rows=args.sample_val_rows,
+        sample_hash_threshold=args.sample_hash_threshold,
+        batch_size=args.batch_size,
+        seed=args.seed,
+        patience=args.patience,
+        device=args.device,
+        encoder_depth=args.encoder_depth,
+        predictor_embed_dim=args.predictor_embed_dim,
+        predictor_depth=args.predictor_depth,
+        predictor_num_heads=args.predictor_num_heads,
+        head_hidden_dim=args.head_hidden_dim,
+        pretrain_epochs=args.pretrain_epochs,
+        pretrain_lr=args.pretrain_lr,
+        pretrain_weight_decay=args.pretrain_weight_decay,
+        context_ratio=args.context_ratio,
+        target_ratio=args.target_ratio,
+        ema_tau=args.ema_tau,
+        ema_tau_end=args.ema_tau_end,
+        loss_type=args.loss_type,
+        huber_beta=args.huber_beta,
+        normalize_targets=not args.no_normalize_targets,
+        finetune_epochs=args.finetune_epochs,
+        head_lr=args.head_lr,
+        encoder_lr=args.encoder_lr,
+        finetune_weight_decay=args.finetune_weight_decay,
+        freeze_encoder=not args.unfreeze_encoder,
+        use_target_encoder=not args.use_context_encoder,
+    )
+    cfg._resume = args.resume  # type: ignore[attr-defined]
+    return cfg
+
+
+def main() -> None:
+    cfg = parse_args()
+    resume = getattr(cfg, "_resume", False)
+    JepaPipelineRunner(cfg).run(resume=resume)
+
+
+if __name__ == "__main__":
+    main()
