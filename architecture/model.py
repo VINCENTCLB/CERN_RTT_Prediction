@@ -1,7 +1,7 @@
 
 from functools import partial
 
-from encoder import NetFlowTPredictor, FlowVisionTransformer
+from architecture.blocks import NetFlowTPredictor, FlowVisionTransformer
 import torch
 import torch.nn as nn
 
@@ -9,7 +9,7 @@ import torch.nn as nn
 
 
 # dimensions of the input token embeddings 
-FTRANSFORMER_EMBED_DIM = {'tiny': 90, 
+FTRANSFORMER_EMBED_DIM = {'tiny': 96, 
                               'small': 192, 
                               'base': 768,
                               'large': 1024
@@ -19,7 +19,7 @@ FTRANSFORMER_EMBED_DIM = {'tiny': 90,
 FTRANSFORMER_ATTN_HEADS = {'tiny': 12, 
                               'small': 12, 
                               'base': 12,
-                              'large': 24
+                              'large': 16
                         }
 
 
