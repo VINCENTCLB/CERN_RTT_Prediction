@@ -27,9 +27,16 @@ and target files in `data/full_mlp_16_24/`. Training uses CPU, batch size
 4096, Adam at 0.001, MAE loss, no dropout, and no weight decay. It stops
 after three consecutive epochs without a lower full-validation MAE. Use
 `--patience 0` to turn off early stopping. It saves `last.pt` after each
-epoch and `best.pt` when full-validation MAE improves. After training, it
-scores the test split with `best.pt`. Validation and test metrics are in
-`data/MLP-16-24-mae-early-stop/results.json`.
+epoch and `best.pt` when full-validation MAE improves. Training needs only
+train and validation files; validation metrics are in
+`data/MLP-16-24-mae-early-stop/results.json`. To evaluate the saved best
+checkpoint on the test split explicitly, run:
+
+```powershell
+python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --loss mae --evaluate-test
+```
+
+This opens the test files and writes `test_results.json`.
 
 If training stops before it writes `results.json`, resume it with:
 

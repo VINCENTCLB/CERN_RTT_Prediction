@@ -37,7 +37,7 @@ class FullMlpRun:
             (data_dir / "preparation.json").read_text(encoding="utf-8")
         )["counts"]
         self.splits = {}
-        for split in ("train", "validation", "test"):
+        for split in ("train", "validation"):
             self.splits[split] = LabeledBatches(
                 data_dir, split, len(self.preprocessor.numeric_columns),
                 self.preprocessor.category_sizes(),
@@ -118,7 +118,7 @@ class FullMlpRun:
         return state["epoch"], state["best_mae"]
 
     def run(self, resume=False):
-        """Train the MLP, select the best epoch, and score the test split."""
+        """Train the MLP and select the best epoch by validation MAE."""
         self.output_dir.mkdir(parents=True, exist_ok=True)
         last_path = self.output_dir / "last.pt"
         best_path = self.output_dir / "best.pt"
@@ -202,9 +202,33 @@ class FullMlpRun:
             "stopped_epoch": history[-1]["epoch"] if history else epoch_done,
             "stop_reason": "early_stopping" if stopped_early else "max_epochs",
             "validation": self.evaluate("validation"),
-            "test": self.evaluate("test"),
         }
         (self.output_dir / "results.json").write_text(
+            json.dumps(results, indent=2), encoding="utf-8"
+        )
+        print(json.dumps(results, indent=2))
+        return results
+
+    def evaluate_test(self):
+        """Score the sealed test split using the saved best checkpoint."""
+        best_epoch, _ = self.restore(self.output_dir / "best.pt")
+        reader = LabeledBatches(
+            self.data_dir, "test", len(self.preprocessor.numeric_columns),
+            self.preprocessor.category_sizes(),
+        )
+        try:
+            prepared_counts = json.loads(
+                (self.data_dir / "preparation.json").read_text(encoding="utf-8")
+            )["counts"]
+            if reader.count != prepared_counts["test"]:
+                raise ValueError("Prepared test count does not match its metadata")
+            self.splits["test"] = reader
+            results = {"rows": reader.count, "best_epoch": best_epoch,
+                       "test": self.evaluate("test")}
+        finally:
+            self.splits.pop("test", None)
+            reader.close()
+        (self.output_dir / "test_results.json").write_text(
             json.dumps(results, indent=2), encoding="utf-8"
         )
         print(json.dumps(results, indent=2))
@@ -225,6 +249,8 @@ def main():
     parser.add_argument("--patience", type=int, default=3,
                         help="Stop after this many epochs without lower validation MAE; 0 disables stopping")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--evaluate-test", action="store_true",
+                        help="Evaluate the saved best.pt checkpoint on the test split")
     args = parser.parse_args()
     if (args.epochs < 1 or args.batch_size < 1 or not 0 <= args.dropout < 1
             or args.weight_decay < 0 or args.patience < 0):
@@ -235,7 +261,12 @@ def main():
         args.dropout, args.weight_decay, args.patience,
     )
     try:
-        run.run(resume=args.resume)
+        if args.evaluate_test:
+            if args.resume:
+                parser.error("--evaluate-test and --resume cannot be combined")
+            run.evaluate_test()
+        else:
+            run.run(resume=args.resume)
     finally:
         run.close()
 

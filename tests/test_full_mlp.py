@@ -83,6 +83,10 @@ class FullMlpTests(unittest.TestCase):
             train.close()
             validation.close()
 
+            test_targets = prepared / "test_targets.parquet"
+            sealed_targets = prepared / "sealed_test_targets.parquet"
+            test_targets.rename(sealed_targets)
+
             output = root / "run"
             output.mkdir()
             first = FullMlpRun(prepared, output, epochs=2, batch_size=2)
@@ -94,8 +98,9 @@ class FullMlpTests(unittest.TestCase):
             first.close()
             resumed = FullMlpRun(prepared, output, epochs=2, batch_size=2)
             results = resumed.run(resume=True)
-            self.assertEqual(results["rows"], summary["counts"])
-            self.assertTrue(np.isfinite(results["test"]["mlp"]["mae"]))
+            self.assertEqual(results["rows"], {"train": 2, "validation": 1})
+            self.assertNotIn("test", results)
+            self.assertFalse((output / "test_results.json").exists())
             self.assertEqual(resumed.restore(output / "last.pt")[0], 2)
             with self.assertRaisesRegex(ValueError, "already completed"):
                 resumed.run(resume=True)
@@ -178,6 +183,14 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(reset_results["best_epoch"], 4)
             self.assertEqual(reset_results["stopped_epoch"], 7)
             reset.close()
+
+            sealed_targets.rename(test_targets)
+            test_run = FullMlpRun(prepared, output, epochs=2, batch_size=2)
+            test_results = test_run.evaluate_test()
+            self.assertEqual(test_results["best_epoch"], results["best_epoch"])
+            self.assertTrue(np.isfinite(test_results["test"]["mlp"]["mae"]))
+            self.assertTrue((output / "test_results.json").exists())
+            test_run.close()
 
             target_path = prepared / "test_targets.parquet"
             wrong_ids = pa.table({
