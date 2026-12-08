@@ -1,0 +1,9 @@
+embed_dim: 32
+num_heads: 4
+depth: 1
+hidden_width: 64
+mask_ratio: 0.3
+lr: 0.001
+weight_decay: 0.00001
+batch_size: 128
+epochs: 3
