@@ -211,6 +211,8 @@ class FullMlpRun:
 
     def evaluate_test(self):
         """Score the sealed test split using the saved best checkpoint."""
+        if not (self.output_dir / "results.json").is_file():
+            raise RuntimeError("Finish or resume training before evaluating the test split")
         best_epoch, _ = self.restore(self.output_dir / "best.pt")
         reader = LabeledBatches(
             self.data_dir, "test", len(self.preprocessor.numeric_columns),

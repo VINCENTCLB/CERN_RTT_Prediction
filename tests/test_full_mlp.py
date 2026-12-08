@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 from MLP.prepare import FullDataPreparation
 from MLP.batches import LabeledBatches
 from processing.preprocessor import FullPreprocessor
-from MLP.train import FullMlpRun
+from MLP.train import FullMlpRun, main as mlp_main
 
 
 def flow(name, start, end, end_rtt, application="known", source="192.0.2.10"):
@@ -83,8 +83,11 @@ class FullMlpTests(unittest.TestCase):
             train.close()
             validation.close()
 
+            test_features = prepared / "test_features.parquet"
+            sealed_features = prepared / "sealed_test_features.parquet"
             test_targets = prepared / "test_targets.parquet"
             sealed_targets = prepared / "sealed_test_targets.parquet"
+            test_features.rename(sealed_features)
             test_targets.rename(sealed_targets)
 
             output = root / "run"
@@ -95,6 +98,8 @@ class FullMlpTests(unittest.TestCase):
             mae = first.evaluate("validation")["mlp"]["mae"]
             first.checkpoint(output / "best.pt", 1, mae)
             first.checkpoint(output / "last.pt", 1, mae)
+            with self.assertRaisesRegex(RuntimeError, "Finish or resume training"):
+                first.evaluate_test()
             first.close()
             resumed = FullMlpRun(prepared, output, epochs=2, batch_size=2)
             results = resumed.run(resume=True)
@@ -184,13 +189,16 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(reset_results["stopped_epoch"], 7)
             reset.close()
 
+            sealed_features.rename(test_features)
             sealed_targets.rename(test_targets)
-            test_run = FullMlpRun(prepared, output, epochs=2, batch_size=2)
-            test_results = test_run.evaluate_test()
+            with patch("sys.argv", [
+                "MLP.train", "--data-dir", str(prepared), "--output-dir", str(output),
+                "--batch-size", "2", "--evaluate-test",
+            ]):
+                mlp_main()
+            test_results = json.loads((output / "test_results.json").read_text())
             self.assertEqual(test_results["best_epoch"], results["best_epoch"])
             self.assertTrue(np.isfinite(test_results["test"]["mlp"]["mae"]))
-            self.assertTrue((output / "test_results.json").exists())
-            test_run.close()
 
             target_path = prepared / "test_targets.parquet"
             wrong_ids = pa.table({
