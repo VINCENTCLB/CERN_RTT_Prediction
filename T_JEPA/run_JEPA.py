@@ -180,6 +180,37 @@ class JepaPipelineRunner:
                 )
         return n_rows
 
+    @staticmethod
+    def _build_sample_features(sample_df: pd.DataFrame, split: str, dataset_dir: Path) -> pd.DataFrame:
+        """Build derived features strictly on sampled rows without reading full flows.parquet."""
+        df = sample_df.copy()
+        df["split"] = split
+
+        start_ts = pd.to_datetime(df["flow_start"], utc=True, errors="coerce")
+        df["hour_utc"] = start_ts.dt.hour.fillna(0).astype(np.int64)
+        df["day_of_week_utc"] = start_ts.dt.dayofweek.fillna(0).astype(np.int64)
+
+        if "meta.protocol" not in df.columns:
+            df["meta.protocol"] = "unknown"
+
+        # Attach src_prefix / dst_prefix if IpPrefixes is available in processing
+        try:
+            from processing.ip_prefixes import IpPrefixes
+
+            prefixes = IpPrefixes(dataset_dir.parent).table()
+            for side, col in (("src", "meta.src_ip"), ("dst", "meta.dst_ip")):
+                if col in df.columns and prefixes is not None:
+                    mapping = dict(zip(prefixes["ip"], prefixes["prefix"]))
+                    df[f"{side}_prefix"] = df[col].map(mapping).fillna(df[col])
+                elif f"{side}_prefix" not in df.columns:
+                    df[f"{side}_prefix"] = df.get(col, "missing")
+        except Exception:
+            for side, col in (("src", "meta.src_ip"), ("dst", "meta.dst_ip")):
+                if f"{side}_prefix" not in df.columns:
+                    df[f"{side}_prefix"] = df.get(col, "missing")
+
+        return df
+        
     def prepare_cache(self) -> Path:
         """Use an existing prepared cache or build one from dataset_dir."""
         cfg = self.config
@@ -206,7 +237,7 @@ class JepaPipelineRunner:
         if not cfg.use_sample_prep:
             FullDataPreparation(dataset_dir, prep_dir).run()
             return prep_dir
-
+        
         raw_sample_dir = self.output_dir / "raw_sample"
         if raw_sample_dir.exists() and any(raw_sample_dir.iterdir()):
             raise ValueError(f"Sample directory is not empty: {raw_sample_dir}")
@@ -219,35 +250,28 @@ class JepaPipelineRunner:
             seed=cfg.seed,
         )
 
-        train_df = pq.read_table(raw_sample_dir / "train.parquet").to_pandas()
-        val_df = pq.read_table(raw_sample_dir / "validation.parquet").to_pandas()
-        train_df["split"] = "train"
-        val_df["split"] = "validation"
+        train_raw = pq.read_table(raw_sample_dir / "train.parquet").to_pandas()
+        val_raw = pq.read_table(raw_sample_dir / "validation.parquet").to_pandas()
 
-        combined_raw_path = self.output_dir / "_sample_with_split.parquet"
+        train_feat_df = self._build_sample_features(train_raw, "train", dataset_dir)
+        val_feat_df = self._build_sample_features(val_raw, "validation", dataset_dir)
+        sampled_df = pd.concat([train_feat_df, val_feat_df], ignore_index=True)
+
         source_path = prep_dir / "source.parquet"
-        pq.write_table(
-            pa.Table.from_pandas(pd.concat([train_df, val_df], ignore_index=True), preserve_index=False),
-            combined_raw_path,
-        )
-
-        # Build derived columns (such as hour_utc) required by FullPreprocessor.fit
-        builder = FeatureBuilder(dataset_dir.parent)
-        try:
-            builder.build(output=source_path, eligible_only=False)
-        finally:
-            builder.data.con.close()
+        pq.write_table(pa.Table.from_pandas(sampled_df, preserve_index=False), source_path)
 
         preprocessor = FullPreprocessor()
         preprocessor.fit(source_path)
         preprocessor.save(prep_dir / "preprocessor.json")
 
-        built_df = pq.read_table(source_path).to_pandas()
         counts = {}
-        for split in ("train", "validation"):
-            split_frame = built_df[built_df["split"] == split].reset_index(drop=True)
+        for split, split_frame in (("train", train_feat_df), ("validation", val_feat_df)):
             counts[split] = self._write_split_parquet(
-                split_frame, preprocessor, prep_dir, split, include_targets=True
+                split_frame.reset_index(drop=True),
+                preprocessor,
+                prep_dir,
+                split,
+                include_targets=True,
             )
 
         (prep_dir / "preparation.json").write_text(
@@ -273,7 +297,7 @@ class JepaPipelineRunner:
             if meta_path.exists()
             else {}
         )
-
+        
         self.close()
         for split in ("train", "validation", "test"):
             feat_file = prep_dir / f"{split}_features.parquet"
@@ -589,13 +613,17 @@ class JepaPipelineRunner:
 
         epoch_done = 0
         best_mae = float("inf")
+        best_epoch: int | None = None
         history: list[dict] = []
 
         if resume:
             epoch_done, best_mae = self.load_checkpoint(last_path)
+            if best_path.exists():
+                best_ckpt = torch.load(best_path, map_location=self.device)
+                best_epoch = int(best_ckpt["epoch"])
             if history_path.exists():
                 history = json.loads(history_path.read_text(encoding="utf-8"))
-
+                
         param_groups = [{"params": self.model.rtt_head.parameters(), "lr": cfg.head_lr}]
         if not cfg.freeze_encoder:
             active_enc = (
@@ -682,11 +710,12 @@ class JepaPipelineRunner:
             )
             if current_metric < best_mae:
                 best_mae = current_metric
+                best_epoch = epoch + 1
                 epochs_without_improvement = 0
-                self.save_checkpoint(best_path, epoch + 1, best_mae)
+                self.save_checkpoint(best_path, best_epoch, best_mae)
             else:
                 epochs_without_improvement += 1
-
+                
             self.save_checkpoint(last_path, epoch + 1, best_mae)
             history.append({
                 "epoch": epoch + 1,
@@ -698,7 +727,7 @@ class JepaPipelineRunner:
             # plot 
             if self.plotter is not None:
                 self.plotter.plot_finetuning(
-                    history, best_epoch=best_epoch if best_path.exists() else None, freeze_encoder=cfg.freeze_encoder
+                    history, best_epoch=best_epoch, freeze_encoder=cfg.freeze_encoder
                 )
             print(f"[Finetune] epoch={epoch + 1}/{cfg.finetune_epochs} metric_mae={current_metric:.4f}")
 
@@ -707,7 +736,8 @@ class JepaPipelineRunner:
                 break
 
         if best_path.exists():
-            best_epoch, _ = self.load_checkpoint(best_path)
+            best_ckpt = torch.load(best_path, map_location=self.device, weights_only=False)
+            best_epoch = int(best_ckpt["epoch"])
         else:
             best_epoch = history[-1]["epoch"] if history else epoch_done
 

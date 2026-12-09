@@ -1,4 +1,3 @@
-import matplotlib.pyplot as plt
 import numpy as np
 from pathlib import Path
 
@@ -10,13 +9,22 @@ class JepaPlotter:
     def __init__(self, plots_dir: Path):
         self.plots_dir = Path(plots_dir)
         self.plots_dir.mkdir(parents=True, exist_ok=True)
-
+        
+    @staticmethod
+    def _import_pyplot():
+        try:
+            import matplotlib.pyplot as plt
+        except ImportError as exc:
+            raise ImportError(
+                "matplotlib is required to generate plots. Install it or set save_plots=False."
+            ) from exc
+        return plt
 
     def plot_pretraining(self, pretrain_history: list[dict]) -> Path | None:
         """Plot latent prediction loss and anti-collapse metrics (feat_std, effective_rank)."""
         if not pretrain_history:
             return None
-
+        plt = self._import_pyplot()
         epochs = [row["epoch"] for row in pretrain_history]
         train_loss = [row.get("loss") for row in pretrain_history]
         val_loss = [row.get("val_loss") for row in pretrain_history]
