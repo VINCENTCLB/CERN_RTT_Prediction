@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from architecture.encoder import FlowVisionTransformer
+from architecture.blocks import FlowVisionTransformer
 
 
 class MaskedAutoencoder(nn.Module):
