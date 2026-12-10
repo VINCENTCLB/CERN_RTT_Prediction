@@ -88,7 +88,7 @@ class FullMlpRun:
             results[name] = {"mae": absolute / count, "rmse": (squared / count) ** 0.5}
         return results
 
-    def checkpoint(self, path, epoch, best_mae):
+    def checkpoint(self, path, epoch, best_mae, history=None):
         """Save the model and optimizer so training can continue later."""
         state = {
             "epoch": epoch, "best_mae": best_mae, "loss": self.loss,
@@ -97,7 +97,10 @@ class FullMlpRun:
             "model": self.model.model.state_dict(),
             "embeddings": self.model.embeddings.state_dict(),
             "optimizer": self.model.optimizer.state_dict(),
+            "torch_rng_state": torch.get_rng_state(),
         }
+        if history is not None:
+            state["history"] = history
         temporary = path.with_suffix(".tmp")
         torch.save(state, temporary)
         temporary.replace(path)
@@ -115,7 +118,9 @@ class FullMlpRun:
         self.model.model.load_state_dict(state["model"])
         self.model.embeddings.load_state_dict(state["embeddings"])
         self.model.optimizer.load_state_dict(state["optimizer"])
-        return state["epoch"], state["best_mae"]
+        if "torch_rng_state" in state:
+            torch.set_rng_state(state["torch_rng_state"])
+        return state["epoch"], state["best_mae"], state.get("history")
 
     def run(self, resume=False):
         """Train the MLP and select the best epoch by validation MAE."""
@@ -128,14 +133,19 @@ class FullMlpRun:
             raise ValueError("Output already exists; choose a new directory or use --resume")
         epoch_done = 0
         best_mae = float("inf")
-        if resume:
-            epoch_done, best_mae = self.restore(last_path)
         history_path = self.output_dir / "history.json"
         history = []
-        if resume and history_path.exists():
-            history = json.loads(history_path.read_text(encoding="utf-8"))
-        if resume and history and history[-1]["epoch"] != epoch_done:
+        if resume:
+            epoch_done, best_mae, saved_history = self.restore(last_path)
+            if saved_history is not None:
+                history = saved_history
+            elif history_path.exists():
+                history = json.loads(history_path.read_text(encoding="utf-8"))
+        if resume and ((saved_history is not None and not history)
+                       or (history and history[-1]["epoch"] != epoch_done)):
             raise ValueError("Checkpoint epoch does not match training history")
+        if resume and saved_history is not None:
+            history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
         best_in_history = float("inf")
         epochs_without_improvement = 0
         for entry in history:
@@ -183,17 +193,17 @@ class FullMlpRun:
                 self.checkpoint(best_path, epoch + 1, best_mae)
             else:
                 epochs_without_improvement += 1
-            self.checkpoint(last_path, epoch + 1, best_mae)
             history.append({"epoch": epoch + 1, "train_step": train_step,
                             "train_eval": train_eval["mlp"],
                             "validation": validation["mlp"]})
+            self.checkpoint(last_path, epoch + 1, best_mae, history)
             history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
             print("epoch", epoch + 1, "validation_mae", mae)
             if self.patience and epochs_without_improvement >= self.patience:
                 stopped_early = True
                 break
 
-        best_epoch, _ = self.restore(best_path)
+        best_epoch, _, _ = self.restore(best_path)
         results = {
             "rows": {name: reader.count for name, reader in self.splits.items()},
             "best_epoch": best_epoch, "seed": self.seed, "loss": self.loss,
@@ -213,7 +223,7 @@ class FullMlpRun:
         """Score the sealed test split using the saved best checkpoint."""
         if not (self.output_dir / "results.json").is_file():
             raise RuntimeError("Finish or resume training before evaluating the test split")
-        best_epoch, _ = self.restore(self.output_dir / "best.pt")
+        best_epoch, _, _ = self.restore(self.output_dir / "best.pt")
         reader = LabeledBatches(
             self.data_dir, "test", len(self.preprocessor.numeric_columns),
             self.preprocessor.category_sizes(),

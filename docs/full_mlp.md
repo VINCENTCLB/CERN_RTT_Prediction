@@ -57,7 +57,8 @@ The runner loads `best.pt` before it opens the test files. It writes the test
 results to `test_results.json`.
 
 If training stops before it writes `results.json`, resume training with this
-command:
+command. The runner restores the epoch history and PyTorch random state from
+`last.pt`, even if `history.json` is incomplete.
 
 ```powershell
 python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --loss mae --epochs 12 --seed 42 --resume
