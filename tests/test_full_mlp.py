@@ -12,7 +12,6 @@ import torch
 import yaml
 
 from MLP.batches import LabeledBatches
-from MLP.plot import main as plot_main
 from MLP.prepare import FullDataPreparation
 from MLP.train import FullMlpRun, load_config
 from MLP.train import main as mlp_main
@@ -173,11 +172,6 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(configured["optimizer"]["param_groups"][0]["lr"], 0.0005)
             self.assertEqual(configured["model"]["0.weight"].shape, (16, 8 + 4 * 11))
             self.assertFalse((configured_output / "test_results.json").exists())
-
-            with patch("sys.argv", ["MLP.plot", "--run-dir", str(configured_output)]):
-                plot_main()
-            plot_path = configured_output / "training_plot.png"
-            self.assertTrue(plot_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
 
             search_path = root / "search.yaml"
             search = {
@@ -598,6 +592,73 @@ class FullMlpTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "row IDs differ"):
                 list(misaligned.batches(2))
             misaligned.close()
+
+    def test_tuning_resume_keeps_trial_configs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = {
+                "epochs": 1,
+                "batch_size": 1,
+                "loss": "mae",
+                "dropout": 0.0,
+                "weight_decay": 0.0,
+                "patience": 0,
+                "embedding_dim": 4,
+                "hidden_width": 16,
+                "learning_rate": 0.001,
+            }
+            search = {
+                "n_trials": 4,
+                "sampler_seed": 2026,
+                "choices": {
+                    "learning_rate": [0.0003, 0.001, 0.003],
+                    "embedding_dim": [4, 8, 16],
+                    "hidden_width": [32, 64, 128],
+                    "weight_decay": [0.0, 1e-6, 1e-5, 1e-4],
+                },
+            }
+
+            full_output = root / "full"
+            full = MlpTuning(root, full_output, config, search, seed=42, device="cpu")
+            full.train_trial = lambda number, trial_config: float(number + 1)
+            full.run()
+
+            resumed_output = root / "resumed"
+            stopped = MlpTuning(
+                root, resumed_output, config, search, seed=42, device="cpu"
+            )
+            calls = 0
+
+            def interrupt_second_trial(number, trial_config):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise KeyboardInterrupt
+                return float(number + 1)
+
+            stopped.train_trial = interrupt_second_trial
+            with self.assertRaises(KeyboardInterrupt):
+                stopped.run()
+
+            resumed = MlpTuning(
+                root, resumed_output, config, search, seed=42, device="cpu"
+            )
+            resumed.train_trial = lambda number, trial_config: float(number + 1)
+            resumed.run()
+
+            def trial_configs(output):
+                journal_path = str(output / "study.log")
+                backend = optuna.storages.journal.JournalFileBackend(
+                    journal_path,
+                    lock_obj=optuna.storages.journal.JournalFileOpenLock(journal_path),
+                )
+                storage = optuna.storages.JournalStorage(backend)
+                study = optuna.load_study(study_name="mlp", storage=storage)
+                return [trial.params for trial in study.trials]
+
+            full_configs = trial_configs(full_output)
+            self.assertEqual(len(full_configs), 4)
+            self.assertEqual(trial_configs(resumed_output), full_configs)
 
 
 if __name__ == "__main__":

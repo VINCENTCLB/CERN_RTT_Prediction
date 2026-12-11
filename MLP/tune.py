@@ -121,6 +121,10 @@ class MlpTuning:
 
         completed = len(study.get_trials(states=(complete,)))
         for _ in range(self.n_trials - completed):
+            # A fresh sampler for each trial keeps suggestions stable after a restart.
+            study.sampler = optuna.samplers.TPESampler(
+                seed=self.sampler_seed + len(study.trials), n_startup_trials=4
+            )
             trial = study.ask()
             try:
                 score = self.objective(trial)

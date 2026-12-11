@@ -51,19 +51,6 @@ improves. With the supplied config, training stops after three epochs without
 an improvement.
 When training ends, it writes `results.json` with the validation results.
 
-To graph a completed run, use its output directory:
-
-```powershell
-uv run --locked python -m MLP.plot --run-dir data/MLP-16-24-mae-early-stop
-```
-
-This command writes `training_plot.png` in that directory. The left graph
-shows training batch MAE, grouped into at most 500 points for a long run. The
-right graph shows training sample MAE and validation MAE by epoch. The orange
-line marks the epoch saved in `best.pt`. The heading gives the final validation
-MAE and RMSE. The training sample uses at most 128 batches per epoch. The
-plot command does not open test data.
-
 ## Tune the MLP
 
 Use one seed for all trials. The search file lists the candidate settings
@@ -84,19 +71,6 @@ the same.
 When the study finishes, it writes `best_config.yaml` and `summary.json`.
 It does not open the test files. Use `best_config.yaml` with `MLP.train` for
 each final seed, in a new output directory for each run.
-
-For a small workflow check, use the saved preprocessing state to prepare the
-same sampled flows for both the sample experiments and MLP training:
-
-```powershell
-uv run --locked python -m MLP.prepare_sample --dataset-dir student_dataset --output-dir data/MLP-sample-pilot --train-rows 20000 --validation-rows 5000 --preprocessor-dir data/full_mlp_16_24
-uv run --locked python -m MLP.tune --config configs/mlp_pilot.yaml --search-config configs/mlp_search_pilot.yaml --seed 42 --device cpu --data-dir data/MLP-sample-pilot/prepared --output-dir data/MLP-sample-pilot-tuning
-```
-
-The raw `train.parquet` and `validation.parquet` files remain available for
-the prefix and regularization experiments. The `prepared/` directory has
-matched feature and target files for `MLP.train` and `MLP.tune`. It has no
-test files. Use the full prepared data for the final tuning and training runs.
 
 ## Resume a run
 
