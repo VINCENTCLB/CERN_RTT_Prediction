@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import uuid
 from pathlib import Path
 
 import duckdb
@@ -52,9 +53,17 @@ class FullDataPreparation:
             for split in splits:
                 feature_path = self.output_dir / f"{split}_features.parquet"
                 target_path = self.output_dir / f"{split}_targets.parquet"
+                pair_metadata = {
+                    b"pair_id": uuid.uuid4().hex.encode(),
+                    b"split": split.encode(),
+                }
                 writers[split] = (
-                    pq.ParquetWriter(feature_path, feature_schema),
-                    pq.ParquetWriter(target_path, target_schema),
+                    pq.ParquetWriter(
+                        feature_path, feature_schema.with_metadata(pair_metadata)
+                    ),
+                    pq.ParquetWriter(
+                        target_path, target_schema.with_metadata(pair_metadata)
+                    ),
                 )
             reader = pq.ParquetFile(source)
             try:
