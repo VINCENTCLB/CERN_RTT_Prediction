@@ -189,8 +189,13 @@ class FlowFeatureEmbed(nn.Module):
         embed_dim (int): Dimension of the embedding space.
     """
 
-    def __init__(self, cat_cardinalities: list[int], num_continuous: int, embed_dim: int = 768):
+    def __init__(self, cat_cardinalities: list[int], num_continuous: int, embed_dim: int = 768, seed: int | None = None):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
+                
         self.cat_cardinalities = list(cat_cardinalities)
         self.num_continuous = num_continuous
         self.num_tokens = len(self.cat_cardinalities) + self.num_continuous
@@ -253,9 +258,14 @@ class NetFlowTPredictor(nn.Module):
         drop_path_rate=0.0,
         norm_layer=nn.LayerNorm,
         init_std=0.02,
+        seed: int | None = None,
         **kwargs
     ):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
         self.predictor_embed = nn.Linear(embed_dim, predictor_embed_dim, bias=True)
         dpr = [x.item() for x in torch.linspace(0, drop_path_rate, depth)]  # stochastic depth decay rule
         
@@ -362,9 +372,14 @@ class FlowVisionTransformer(nn.Module):
         drop_path_rate: float = 0.0,
         norm_layer=nn.LayerNorm,
         init_std: float = 0.02,
+        seed: int | None = None,
         **kwargs,
     ):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
         self.num_features = self.embed_dim = embed_dim
         self.num_heads = num_heads
         self.cat_cardinalities = list(cat_cardinalities)

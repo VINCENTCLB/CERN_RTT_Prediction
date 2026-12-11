@@ -41,6 +41,7 @@ class JEPA(nn.Module):
         normalize_targets: bool = True,
         head_hidden_dim: int = 128,
         norm_layer=nn.LayerNorm,
+        seed: int | None = None,
     ):
         super().__init__()
         assert context_encoder.embed_dim == predictor.embed_dim, (
@@ -51,6 +52,11 @@ class JEPA(nn.Module):
             f"num_tokens mismatch: context_encoder={context_encoder.num_tokens}"
             f" vs predictor={predictor.num_tokens}"
         )
+        
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
 
         self.context_encoder = context_encoder
         self.predictor = predictor

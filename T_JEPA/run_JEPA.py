@@ -16,7 +16,7 @@ import torch
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
-from architecture.model import ftransformer_tiny, netflow_predictor
+from architecture.model import ftransformer_base, ftransformer_tiny, netflow_predictor
 from MLP.prepare import FullDataPreparation
 from MLP.prepare_sample import prepare_sample
 from processing.feature_builder import FeatureBuilder
@@ -334,10 +334,11 @@ class JepaPipelineRunner:
         else:
             if cfg.encoder_variant != "tiny":
                 raise ValueError(f"Unsupported encoder_variant '{cfg.encoder_variant}'")
-            context_encoder = ftransformer_tiny(
+            context_encoder = ftransformer_base(
                 cat_cardinalities=cat_cardinalities,
                 num_continuous=num_continuous,
                 depth=cfg.encoder_depth,
+                seed=cfg.seed,
             )
 
         if cfg.predictor_builder is not None:
@@ -351,6 +352,7 @@ class JepaPipelineRunner:
                 predictor_embed_dim=cfg.predictor_embed_dim,
                 depth=cfg.predictor_depth,
                 num_heads=cfg.predictor_num_heads,
+                seed=cfg.seed +1,
             )
 
         if not hasattr(predictor, "num_tokens"):
@@ -368,6 +370,7 @@ class JepaPipelineRunner:
             huber_beta=cfg.huber_beta,
             normalize_targets=cfg.normalize_targets,
             head_hidden_dim=cfg.head_hidden_dim,
+            seed=cfg.seed + 2,
         ).to(self.device)
         return model
 

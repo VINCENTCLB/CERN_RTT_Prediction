@@ -24,11 +24,11 @@ FTRANSFORMER_ATTN_HEADS = {'tiny': 12,
 
 
 
-def netflow_predictor(**kwargs):
-    model = NetFlowTPredictor(mlp_ratio=4, qkv_bias=True, norm_layer=partial(nn.LayerNorm, eps=1e-6), **kwargs)
+def netflow_predictor(seed: int | None = None, **kwargs):
+    model = NetFlowTPredictor(mlp_ratio=4, qkv_bias=True, norm_layer=partial(nn.LayerNorm, eps=1e-6), seed=seed, **kwargs)
     return model
 
-def ftransformer_tiny(cat_cardinalities: list[int], num_continuous: int, **kwargs):
+def ftransformer_tiny(cat_cardinalities: list[int], num_continuous: int, seed: int | None = None, **kwargs):
     model = FlowVisionTransformer(
         cat_cardinalities=cat_cardinalities,
         num_continuous=num_continuous,
@@ -37,11 +37,12 @@ def ftransformer_tiny(cat_cardinalities: list[int], num_continuous: int, **kwarg
         mlp_ratio=4,
         qkv_bias=True,
         norm_layer=partial(nn.LayerNorm, eps=1e-6),
+        seed=seed,
         **kwargs
     )
     return model
 
-def ftransformer_small(cat_cardinalities: list[int], num_continuous: int, **kwargs):
+def ftransformer_small(cat_cardinalities: list[int], num_continuous: int, seed: int | None = None, **kwargs):
     model = FlowVisionTransformer(
         cat_cardinalities=cat_cardinalities,
         num_continuous=num_continuous,
@@ -50,11 +51,12 @@ def ftransformer_small(cat_cardinalities: list[int], num_continuous: int, **kwar
         mlp_ratio=4,
         qkv_bias=True,
         norm_layer=partial(nn.LayerNorm, eps=1e-6),
+        seed=seed,
         **kwargs
     )
     return model
 
-def ftransformer_base(cat_cardinalities: list[int], num_continuous: int, **kwargs):
+def ftransformer_base(cat_cardinalities: list[int], num_continuous: int, seed: int | None = None, **kwargs):
     model = FlowVisionTransformer(
         cat_cardinalities=cat_cardinalities,
         num_continuous=num_continuous,
@@ -63,11 +65,12 @@ def ftransformer_base(cat_cardinalities: list[int], num_continuous: int, **kwarg
         mlp_ratio=4,
         qkv_bias=True,
         norm_layer=partial(nn.LayerNorm, eps=1e-6),
+        seed=seed,
         **kwargs
     )
     return model
 
-def ftransformer_large(cat_cardinalities: list[int], num_continuous: int, **kwargs):
+def ftransformer_large(cat_cardinalities: list[int], num_continuous: int, seed: int | None = None, **kwargs):
     model = FlowVisionTransformer(
         cat_cardinalities=cat_cardinalities,
         num_continuous=num_continuous,
@@ -76,6 +79,7 @@ def ftransformer_large(cat_cardinalities: list[int], num_continuous: int, **kwar
         mlp_ratio=4,
         qkv_bias=True,
         norm_layer=partial(nn.LayerNorm, eps=1e-6),
+        seed=seed,
         **kwargs
     )
     return model
