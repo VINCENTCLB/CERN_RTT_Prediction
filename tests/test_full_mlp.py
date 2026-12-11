@@ -5,15 +5,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import optuna
 import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 import yaml
 
 from MLP.batches import LabeledBatches
+from MLP.plot import main as plot_main
 from MLP.prepare import FullDataPreparation
 from MLP.train import FullMlpRun, load_config
 from MLP.train import main as mlp_main
+from MLP.tune import MlpTuning
+from MLP.tune import main as tune_main
 from processing.preprocessor import FullPreprocessor
 
 
@@ -169,6 +173,151 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(configured["optimizer"]["param_groups"][0]["lr"], 0.0005)
             self.assertEqual(configured["model"]["0.weight"].shape, (16, 8 + 4 * 11))
             self.assertFalse((configured_output / "test_results.json").exists())
+
+            with patch("sys.argv", ["MLP.plot", "--run-dir", str(configured_output)]):
+                plot_main()
+            plot_path = configured_output / "training_plot.png"
+            self.assertTrue(plot_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+            search_path = root / "search.yaml"
+            search = {
+                "n_trials": 2,
+                "sampler_seed": 7,
+                "choices": {
+                    "learning_rate": [0.0005, 0.001],
+                    "embedding_dim": [4],
+                    "hidden_width": [16],
+                    "weight_decay": [0.0],
+                },
+            }
+            search_path.write_text(yaml.safe_dump(search))
+            tuning_output = root / "tuning"
+            self.assertFalse(test_features.exists())
+            self.assertFalse(test_targets.exists())
+            with patch(
+                "sys.argv",
+                [
+                    "MLP.tune",
+                    "--config",
+                    str(config_path),
+                    "--search-config",
+                    str(search_path),
+                    "--seed",
+                    "7",
+                    "--data-dir",
+                    str(prepared),
+                    "--output-dir",
+                    str(tuning_output),
+                ],
+            ):
+                tune_main()
+            trial_scores = []
+            for trial in sorted(tuning_output.glob("trial_*")):
+                score = json.loads((trial / "score.json").read_text())
+                trial_scores.append(score["validation_mae"])
+            self.assertEqual(len(trial_scores), 2)
+            summary = json.loads((tuning_output / "summary.json").read_text())
+            self.assertEqual(summary["best_validation_mae"], min(trial_scores))
+            self.assertEqual(summary["completed_trials"], 2)
+            best_config = yaml.safe_load(
+                (tuning_output / "best_config.yaml").read_text()
+            )
+            best_trial = tuning_output / f"trial_{summary['best_trial']:03d}"
+            self.assertEqual(
+                best_config, yaml.safe_load((best_trial / "config.yaml").read_text())
+            )
+
+            resumed_output = root / "tuning_resumed"
+            resumed_search = {**search, "n_trials": 3}
+            tuning = MlpTuning(
+                prepared, resumed_output, config, resumed_search, seed=7, device="cpu"
+            )
+            original_train_trial = tuning.train_trial
+            calls = 0
+
+            def interrupt_after_checkpoint(number, trial_config):
+                nonlocal calls
+                score = original_train_trial(number, trial_config)
+                calls += 1
+                if calls == 2:
+                    pending_dir = resumed_output / f"trial_{number:03d}"
+                    (pending_dir / "results.json").unlink()
+                    (pending_dir / "score.json").unlink()
+                    raise KeyboardInterrupt
+                return score
+
+            with (
+                patch.object(
+                    tuning, "train_trial", side_effect=interrupt_after_checkpoint
+                ),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                tuning.run()
+
+            journal_path = str(resumed_output / "study.log")
+            backend = optuna.storages.journal.JournalFileBackend(
+                journal_path,
+                lock_obj=optuna.storages.journal.JournalFileOpenLock(journal_path),
+            )
+            storage = optuna.storages.JournalStorage(backend)
+            study = optuna.create_study(
+                study_name="mlp",
+                storage=storage,
+                direction="minimize",
+                load_if_exists=True,
+            )
+            pending = study.get_trials(states=(optuna.trial.TrialState.RUNNING,))
+            self.assertEqual(len(pending), 1)
+            pending_dir = resumed_output / f"trial_{pending[0].number:03d}"
+            checkpoint_time = (pending_dir / "last.pt").stat().st_mtime_ns
+
+            tuning.run()
+            completed = study.get_trials(states=(optuna.trial.TrialState.COMPLETE,))
+            self.assertEqual(len(completed), 3)
+            self.assertTrue((pending_dir / "score.json").exists())
+            self.assertEqual(
+                (pending_dir / "last.pt").stat().st_mtime_ns, checkpoint_time
+            )
+            tuning.run()
+            self.assertEqual(
+                len(study.get_trials(states=(optuna.trial.TrialState.COMPLETE,))), 3
+            )
+            with self.assertRaisesRegex(ValueError, "Study settings changed"):
+                MlpTuning(
+                    prepared,
+                    resumed_output,
+                    config,
+                    resumed_search,
+                    seed=8,
+                    device="cpu",
+                ).run()
+
+            first_epoch_output = root / "tuning_first_epoch"
+            first_epoch_tuning = MlpTuning(
+                prepared,
+                first_epoch_output,
+                config,
+                {**search, "n_trials": 1},
+                seed=7,
+                device="cpu",
+            )
+            with (
+                patch.object(
+                    first_epoch_tuning, "train_trial", side_effect=KeyboardInterrupt
+                ),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                first_epoch_tuning.run()
+            first_trial_dir = first_epoch_output / "trial_000"
+            first_trial_dir.mkdir()
+            (first_trial_dir / "best.pt").write_bytes(b"partial checkpoint")
+            first_epoch_tuning.run()
+            self.assertEqual(
+                (first_trial_dir / "interrupted_best.pt").read_bytes(),
+                b"partial checkpoint",
+            )
+            self.assertTrue((first_trial_dir / "results.json").exists())
+
             wrong_size = FullMlpRun(prepared, configured_output, loss="mae")
             with self.assertRaisesRegex(ValueError, "Checkpoint model settings"):
                 wrong_size.restore(configured_output / "best.pt")

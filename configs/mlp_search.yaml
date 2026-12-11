@@ -1,0 +1,7 @@
+n_trials: 12
+sampler_seed: 2026
+choices:
+  learning_rate: [0.0003, 0.001, 0.003]
+  embedding_dim: [4, 8, 16]
+  hidden_width: [32, 64, 128]
+  weight_decay: [0.0, 0.000001, 0.00001, 0.0001]
