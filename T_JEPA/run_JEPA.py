@@ -688,7 +688,11 @@ class JepaPipelineRunner:
         epochs_without_improvement = 0
         stopped_early = False
         has_val = "validation" in self.loaders and self.loaders["validation"].include_targets
-
+        if not has_val:
+            raise ValueError(
+                "Validation labels are required to select the best checkpoint and run final evaluation."
+            )
+        
         for epoch in range(epoch_done, cfg.finetune_epochs):
             batch_csv = log_dir / f"finetune_batches_epoch_{epoch + 1}.csv"
             train_abs = 0.0
@@ -757,9 +761,8 @@ class JepaPipelineRunner:
                 "rmse": (train_sq / max(1, train_rows)) ** 0.5,
             }
 
-            current_metric = (
-                val_metrics["jepa"]["mae"] if val_metrics is not None else train_step_summary["mae"]
-            )
+            assert val_metrics is not None
+            current_metric = val_metrics["jepa"]["mae"]
             if current_metric < best_mae:
                 best_mae = current_metric
                 best_epoch = epoch + 1
@@ -767,7 +770,6 @@ class JepaPipelineRunner:
                 self.save_checkpoint(best_path, best_epoch, best_mae)
             else:
                 epochs_without_improvement += 1
-                
             self.save_checkpoint(last_path, epoch + 1, best_mae)
             history.append({
                 "epoch": epoch + 1,
@@ -787,12 +789,14 @@ class JepaPipelineRunner:
                 stopped_early = True
                 break
 
-        if best_path.exists():
-            print(f"Best checkpoint saved at epoch {best_epoch} with MAE={best_mae:.4f}")
-            best_epoch, _ = self.load_checkpoint(best_path)
-        else:
-            best_epoch = history[-1]["epoch"] if history else epoch_done
+        if not has_val or not best_path.exists():
+            raise ValueError(
+                "Cannot finalize evaluation without validation labels and a validation-selected best checkpoint."
+            )
             
+        print(f"Best checkpoint saved at epoch {best_epoch} with MAE={best_mae:.4f}")
+        best_epoch, _ = self.load_checkpoint(best_path)
+
         results: dict = {
             "rows": {split: reader.count for split, reader in self.loaders.items()},
             "best_epoch": best_epoch,
@@ -803,9 +807,8 @@ class JepaPipelineRunner:
                 for k, v in asdict(cfg).items()
                 if not callable(v)
             },
+            "validation": self.evaluate_split("validation"),
         }
-        if has_val:
-            results["validation"] = self.evaluate_split("validation")
         if "test" in self.loaders and self.loaders["test"].include_targets:
             results["test"] = self.evaluate_split("test")
 
