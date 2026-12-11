@@ -7,6 +7,7 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import torch
 
 from MLP.prepare import FullDataPreparation
 from MLP.batches import LabeledBatches
@@ -143,11 +144,12 @@ class FullMlpTests(unittest.TestCase):
             early = FullMlpRun(prepared, early_output, epochs=8, batch_size=2,
                                patience=3)
             early.checkpoint(early_output / "best.pt", 2, 4.0)
-            early.checkpoint(early_output / "last.pt", 3, 4.0)
-            (early_output / "history.json").write_text(json.dumps([
+            saved_history = [
                 {"epoch": i, "validation": {"mae": value}}
                 for i, value in enumerate((5.0, 4.0, 4.0), start=1)
-            ]))
+            ]
+            early.checkpoint(early_output / "last.pt", 3, 4.0, saved_history)
+            (early_output / "history.json").write_text(json.dumps(saved_history[:2]))
 
             def scripted_evaluate(split, writer=None, epoch=None, phase=None,
                                   max_batches=None):
@@ -188,6 +190,50 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(reset_results["best_epoch"], 4)
             self.assertEqual(reset_results["stopped_epoch"], 7)
             reset.close()
+
+            continuous_output = root / "continuous"
+            continuous = FullMlpRun(prepared, continuous_output, epochs=3,
+                                    batch_size=1, seed=42, dropout=0.3, patience=0)
+            continuous.run()
+            continuous.close()
+
+            interrupted_output = root / "interrupted"
+            interrupted = FullMlpRun(prepared, interrupted_output, epochs=3,
+                                     batch_size=1, seed=42, dropout=0.3, patience=0)
+            write_text = Path.write_text
+
+            def interrupt_after_checkpoint(path, data, *args, **kwargs):
+                if (path == interrupted_output / "history.json"
+                        and json.loads(data)[-1]["epoch"] == 2):
+                    raise RuntimeError("simulated interruption")
+                return write_text(path, data, *args, **kwargs)
+
+            with patch.object(Path, "write_text", interrupt_after_checkpoint):
+                with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+                    interrupted.run()
+            interrupted.close()
+            stale_history = json.loads((interrupted_output / "history.json").read_text())
+            self.assertEqual(stale_history[-1]["epoch"], 1)
+            saved = torch.load(interrupted_output / "last.pt", weights_only=False)
+            self.assertEqual(saved["epoch"], 2)
+            self.assertEqual(saved["history"][-1]["epoch"], 2)
+
+            resumed_dropout = FullMlpRun(prepared, interrupted_output, epochs=3,
+                                         batch_size=1, seed=42, dropout=0.3, patience=0)
+            resumed_dropout.run(resume=True)
+            self.assertEqual(json.loads((interrupted_output / "history.json").read_text()),
+                             json.loads((continuous_output / "history.json").read_text()))
+            x_num, x_cat, _ = next(resumed_dropout.splits["train"].batches(2))
+            np.testing.assert_array_equal(
+                resumed_dropout.model.predict_batch(x_num, x_cat),
+                continuous.model.predict_batch(x_num, x_cat),
+            )
+            full_last = torch.load(continuous_output / "last.pt", weights_only=False)
+            resumed_last = torch.load(interrupted_output / "last.pt", weights_only=False)
+            for part in ("model", "embeddings"):
+                for key in full_last[part]:
+                    self.assertTrue(torch.equal(full_last[part][key], resumed_last[part][key]))
+            resumed_dropout.close()
 
             sealed_features.rename(test_features)
             sealed_targets.rename(test_targets)
