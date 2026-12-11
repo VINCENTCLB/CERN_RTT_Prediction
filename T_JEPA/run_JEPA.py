@@ -16,7 +16,7 @@ import torch
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
-from architecture.model import ftransformer_base, ftransformer_tiny, netflow_predictor
+from architecture.model import *
 from MLP.prepare import FullDataPreparation
 from MLP.prepare_sample import prepare_sample
 from processing.feature_builder import FeatureBuilder
@@ -332,14 +332,36 @@ class JepaPipelineRunner:
         if cfg.encoder_builder is not None:
             context_encoder = cfg.encoder_builder(cat_cardinalities, num_continuous)
         else:
-            if cfg.encoder_variant != "tiny":
-                raise ValueError(f"Unsupported encoder_variant '{cfg.encoder_variant}'")
-            context_encoder = ftransformer_base(
-                cat_cardinalities=cat_cardinalities,
-                num_continuous=num_continuous,
-                depth=cfg.encoder_depth,
-                seed=cfg.seed,
-            )
+            if cfg.encoder_variant == "tiny":
+                context_encoder = ftransformer_tiny(
+                    cat_cardinalities=cat_cardinalities,
+                    num_continuous=num_continuous,
+                    depth=cfg.encoder_depth,
+                    seed=cfg.seed,
+                )
+            elif cfg.encoder_variant == "small":
+                context_encoder = ftransformer_small(
+                    cat_cardinalities=cat_cardinalities,
+                    num_continuous=num_continuous,
+                    depth=cfg.encoder_depth,
+                    seed=cfg.seed,
+                )
+            elif cfg.encoder_variant == "base":
+                context_encoder = ftransformer_base(
+                    cat_cardinalities=cat_cardinalities,
+                    num_continuous=num_continuous,
+                    depth=cfg.encoder_depth,
+                    seed=cfg.seed,
+                )
+            elif cfg.encoder_variant == "large":
+                context_encoder = ftransformer_large(
+                    cat_cardinalities=cat_cardinalities,
+                    num_continuous=num_continuous,
+                    depth=cfg.encoder_depth,
+                    seed=cfg.seed,
+                )
+            else:
+                raise ValueError(f"Unknown encoder_variant: {cfg.encoder_variant}. please choose a valid variant from 'tiny', 'small', 'base', or 'large'.")
 
         if cfg.predictor_builder is not None:
             predictor = cfg.predictor_builder(
@@ -396,6 +418,35 @@ class JepaPipelineRunner:
         safe_scale = scale if scale != 0 else 1.0
         return (raw_targets - center) / safe_scale
 
+    def _validate_output_dir(self, resume: bool) -> None:
+        """Fail fast before creating/modifying run artifacts if an incompatible run exists."""
+        if not self.output_dir.exists():
+            return
+
+        results_path = self.output_dir / "results.json"
+        last_path = self.output_dir / "last.pt"
+        best_path = self.output_dir / "best.pt"
+
+        if results_path.exists():
+            raise ValueError("Run already has results.json; choose a new output directory")
+
+        if not resume:
+            existing_artifacts = [
+                p for p in (
+                    last_path,
+                    best_path,
+                    self.output_dir / "pretrain_history.json",
+                    self.output_dir / "history.json",
+                )
+                if p.exists()
+            ] + sorted(self.output_dir.glob("*_batches_epoch_*.csv"))
+
+            if existing_artifacts:
+                raise ValueError(
+                    f"Output directory '{self.output_dir}' already contains run artifacts; "
+                    "choose a new output directory or pass resume=True"
+                )
+    
     def pretrain(self, log_dir: Path) -> list[dict]:
         """Phase 1: Self-supervised masked latent pretraining on train split."""
         assert self.model is not None
@@ -612,11 +663,6 @@ class JepaPipelineRunner:
         history_path = log_dir / "history.json"
         results_path = log_dir / "results.json"
 
-        if results_path.exists():
-            raise ValueError("Run already has results.json; choose a new output directory")
-        if not resume and (last_path.exists() or best_path.exists()):
-            raise ValueError("Checkpoints already exist; choose a new directory or set resume=True")
-
         epoch_done = 0
         best_mae = float("inf")
         best_epoch: int | None = None
@@ -742,11 +788,11 @@ class JepaPipelineRunner:
                 break
 
         if best_path.exists():
-            best_ckpt = torch.load(best_path, map_location=self.device, weights_only=False)
-            best_epoch = int(best_ckpt["epoch"])
+            print(f"Best checkpoint saved at epoch {best_epoch} with MAE={best_mae:.4f}")
+            best_epoch, _ = self.load_checkpoint(best_path)
         else:
             best_epoch = history[-1]["epoch"] if history else epoch_done
-
+            
         results: dict = {
             "rows": {split: reader.count for split, reader in self.loaders.items()},
             "best_epoch": best_epoch,
@@ -771,6 +817,7 @@ class JepaPipelineRunner:
 
     def run(self, resume: bool = False) -> dict:
         """Execute full JEPA workflow: prepare -> pretrain -> finetune & evaluate."""
+        self._validate_output_dir(resume=resume)
         torch.manual_seed(self.config.seed)
         np.random.seed(self.config.seed)
         self.output_dir.mkdir(parents=True, exist_ok=True)
