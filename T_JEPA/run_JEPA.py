@@ -182,35 +182,38 @@ class JepaPipelineRunner:
 
     @staticmethod
     def _build_sample_features(sample_df: pd.DataFrame, split: str, dataset_dir: Path) -> pd.DataFrame:
-        """Build derived features strictly on sampled rows without reading full flows.parquet."""
+        """Build derived features strictly on sampled rows matching full-data feature rules."""
+        from processing.ip_addresses import IpPrefixes
+
         df = sample_df.copy()
         df["split"] = split
 
         start_ts = pd.to_datetime(df["flow_start"], utc=True, errors="coerce")
         df["hour_utc"] = start_ts.dt.hour.fillna(0).astype(np.int64)
-        df["day_of_week_utc"] = start_ts.dt.dayofweek.fillna(0).astype(np.int64)
+        # pandas dayofweek: Mon=0..Sun=6 -> DuckDB dow: Sun=0, Mon=1, ..., Thu=4, Sat=6
+        df["day_of_week_utc"] = (((start_ts.dt.dayofweek + 1) % 7).fillna(0).astype(np.int64))
 
         if "meta.protocol" not in df.columns:
             df["meta.protocol"] = "unknown"
 
-        # Attach src_prefix / dst_prefix if IpPrefixes is available in processing
-        try:
-            from processing.ip_prefixes import IpPrefixes
+        ip_cols = [col for col in ("meta.src_ip", "meta.dst_ip") if col in df.columns]
+        unique_ips = sorted({
+            str(ip)
+            for col in ip_cols
+            for ip in df[col].dropna().tolist()
+        })
+        prefix_lookup: dict[str, str] = {}
+        if unique_ips:
+            prefix_df = IpPrefixes().table(unique_ips)
+            prefix_lookup = dict(zip(prefix_df["ip"], prefix_df["prefix"]))
 
-            prefixes = IpPrefixes(dataset_dir.parent).table()
-            for side, col in (("src", "meta.src_ip"), ("dst", "meta.dst_ip")):
-                if col in df.columns and prefixes is not None:
-                    mapping = dict(zip(prefixes["ip"], prefixes["prefix"]))
-                    df[f"{side}_prefix"] = df[col].map(mapping).fillna(df[col])
-                elif f"{side}_prefix" not in df.columns:
-                    df[f"{side}_prefix"] = df.get(col, "missing")
-        except Exception:
-            for side, col in (("src", "meta.src_ip"), ("dst", "meta.dst_ip")):
-                if f"{side}_prefix" not in df.columns:
-                    df[f"{side}_prefix"] = df.get(col, "missing")
+        for side, col in (("src", "meta.src_ip"), ("dst", "meta.dst_ip")):
+            if col in df.columns:
+                df[f"{side}_prefix"] = df[col].map(prefix_lookup)
+            elif f"{side}_prefix" not in df.columns:
+                df[f"{side}_prefix"] = None
 
         return df
-        
     def prepare_cache(self) -> Path:
         """Use an existing prepared cache or build one from dataset_dir."""
         cfg = self.config
