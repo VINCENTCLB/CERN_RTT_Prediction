@@ -139,6 +139,7 @@ class FullMlpRun:
             "best_mae": best_mae,
             "seed": self.seed,
             "batch_size": self.batch_size,
+            "device_type": self.device.type,
             "loss": self.loss,
             "dropout": self.dropout,
             "weight_decay": self.weight_decay,
@@ -167,10 +168,14 @@ class FullMlpRun:
                 raise ValueError(
                     "Checkpoint lacks saved seed or batch size; start a new run"
                 )
+            if "device_type" not in state:
+                raise ValueError("Checkpoint lacks saved device type; start a new run")
             if state.get("seed") != self.seed:
                 raise ValueError("Checkpoint seed does not match this run")
             if state.get("batch_size") != self.batch_size:
                 raise ValueError("Checkpoint batch size does not match this run")
+            if state["device_type"] != self.device.type:
+                raise ValueError("Checkpoint device does not match this run")
         if state["preprocessor_hash"] != self.preprocessor_hash:
             raise ValueError("Checkpoint preprocessing does not match this data")
         if state.get("loss", "huber") != self.loss:
