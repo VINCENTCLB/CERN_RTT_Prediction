@@ -1,7 +1,9 @@
-# Dataset release and derived artifacts: far too large for git.
 student_dataset/
 data/
 *.parquet
+
+/report/main.*
+!/report/main.tex
 
 __pycache__/
 *.py[cod]

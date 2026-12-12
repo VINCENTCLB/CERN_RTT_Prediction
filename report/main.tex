@@ -1,0 +1,108 @@
+\documentclass[10pt,conference,compsocconf]{IEEEtran}
+
+\usepackage{hyperref}
+\usepackage{graphicx}
+
+\begin{document}
+
+\title{WE NEED A GOOD TITLE}
+
+\author{
+\IEEEauthorblockN{Aurore Ruobing Zhang}
+\IEEEauthorblockA{\texttt{aurore.zhang@epfl.ch}}
+\and
+\IEEEauthorblockN{Jiayi Fang}
+\IEEEauthorblockA{\texttt{jiayi.fang@epfl.ch}}
+\and
+\IEEEauthorblockN{Vincent Coulombeau}
+\IEEEauthorblockA{\texttt{vincent.coulombeau@epfl.ch}}
+}
+
+\maketitle
+
+\begin{abstract}
+TO DO
+\end{abstract}
+
+\section{Introduction}
+TO DO
+
+\section{Background}
+Self-supervised learning (SSL) can use records without task labels to learn representations for later prediction tasks. We reviewed three approaches: joint-embedding methods, reconstruction methods, and joint-embedding predictive architectures (JEPAs).
+
+Joint-embedding methods encode two related views of a record and train their representations to agree. SCARF creates one view by replacing selected feature values with values drawn from the same columns \cite{scarf}. Its contrastive loss brings views of the same record together and separates views of different records. In network traffic, this replacement could produce feature combinations that do not occur in real flows. Hosts with many records could also have more influence on the learned representation. This could impose risks to our data.
+
+Reconstruction methods train a model to recover hidden or changed values. VIME combines value reconstruction with a task that identifies changed fields \cite{vime}. This can teach the model relations between fields. The changes could also create unrealistic traffic records.
+
+A JEPA predicts a representation of hidden information instead of its original values \cite{ijepa}. T-JEPA applies this approach to tabular data \cite{tjepa}. It uses separate sets of visible and target features and does not need feature replacement. Its regularization token helps address representation collapse, where embeddings become too similar to distinguish records. Our research opportunity is to test whether feature masking preserves useful relations in network flows and whether the resulting embeddings improve RTT prediction.
+
+\section{Dataset and Prediction Task}
+The data (a Firefly telemetry extract of about 67 million reconstructed flows over seven days in October 2026)
+The Fireflies dataset is release contains 67,244,519 flow records. Each record includes its start and end times, start and end RTT values, and network metadata such as IP addresses, ports, application, and experiment. We predict $\Delta\mathrm{RTT}=\mathrm{end\_rtt}-\mathrm{start\_rtt}$ after the start RTT is available. We use end-of-flow information to define and check the target. This is keeping outside of the predictor.
+
+The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records. The rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. The physical RTT unit ???
+
+IP addresses can be grouped into network prefixes at different lengths. A
+shorter prefix groups more addresses and gives a broader network description;
+a longer prefix identifies a narrower network but creates more distinct
+categories. We selected one length per IP version in a preliminary ablation using training and validation data. Of the seven pairs tested, IPv4 /16 and
+IPv6 /24 had the lowest validation MAE on the sample. We use these lengths
+for source and destination addresses in subsequent experiments that include
+IP-prefix features. The candidate pairs, procedure, and reproduction steps
+are in Appendix~\ref{app:prefix-ablation}.
+
+
+\begin{thebibliography}{4}
+\bibitem{scarf} D. Bahri et al., ``SCARF: Self-Supervised Contrastive Learning using Random Feature Corruption,'' 2021. [Online]. Available: \url{https://arxiv.org/abs/2106.15147}
+\bibitem{vime} J. Yoon et al., ``VIME: Extending the Success of Self- and Semi-supervised Learning to Tabular Domain,'' \emph{Advances in Neural Information Processing Systems}, 2020. [Online]. Available: \url{https://proceedings.neurips.cc/paper/2020/hash/7d97667a3e056acab9aaf653807b4a03-Abstract.html}
+\bibitem{ijepa} M. Assran et al., ``Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture,'' \emph{Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition}, 2023. [Online]. Available: \url{https://openaccess.thecvf.com/content/CVPR2023/html/Assran_Self-Supervised_Learning_From_Images_With_a_Joint-Embedding_Predictive_Architecture_CVPR_2023_paper.html}
+\bibitem{tjepa} M. Thimonier et al., ``T-JEPA: Augmentation-Free Self-Supervised Learning for Tabular Data,'' \emph{International Conference on Learning Representations}, 2025. [Online]. Available: \url{https://proceedings.iclr.cc/paper_files/paper/2025/file/93f01c8d9b355d7bbe3f353b44ccde66-Paper-Conference.pdf}
+\end{thebibliography}
+
+\newpage 
+
+\appendices
+\section{Preliminary IP-Prefix Selection}
+\label{app:prefix-ablation}
+
+We compared seven IPv4 and IPv6 prefix-length pairs on the same sample.
+Each pair was used for both source and destination addresses. The sample
+contained 300,000 training flows and 92,413 validation flows. We used hash
+seed 42 for both splits and a hash threshold of 20 per 1,000. The
+chronological split kept training and validation flows separate.
+
+We trained each model for 12 epochs with model seed 42, batch size 4,096,
+MAE loss, and Adam. The learning rate was 0.001, weight decay was 0.0001,
+and dropout was zero. For each pair, we report the lowest validation MAE
+across the 12 epochs. 
+
+\begin{table}[ht]
+\centering
+\caption{Best validation MAE in the preliminary prefix study.
+Errors are in the units of the RTT target.}
+\label{tab:prefix-ablation}
+\begin{tabular}{ccr}
+\hline
+IPv4 & IPv6 & Validation MAE \\
+\hline
+/8  & /24 & 1.8321 \\
+/16 & /24 & \textbf{1.8178} \\
+/24 & /24 & 1.8352 \\
+/16 & /32 & 1.8313 \\
+/16 & /48 & 1.8265 \\
+/24 & /48 & 1.8257 \\
+/32 & /64 & 1.8484 \\
+\hline
+\end{tabular}
+\end{table}
+
+IPv4 /16 and IPv6 /24 had the lowest validation MAE on this sample,
+at epoch 11. We use these lengths in later experiments with IP-prefix
+features. This single-seed sample result does not establish which pair
+is best on the full dataset.
+
+\section{Reproducibility}
+
+How to reproduce our experiments, basically write our readme here?
+
+\end{document}
