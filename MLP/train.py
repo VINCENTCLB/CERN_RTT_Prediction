@@ -137,6 +137,9 @@ class FullMlpRun:
         state = {
             "epoch": epoch,
             "best_mae": best_mae,
+            "seed": self.seed,
+            "batch_size": self.batch_size,
+            "device_type": self.device.type,
             "loss": self.loss,
             "dropout": self.dropout,
             "weight_decay": self.weight_decay,
@@ -157,9 +160,22 @@ class FullMlpRun:
         torch.save(state, temporary)
         temporary.replace(path)
 
-    def restore(self, path):
+    def restore(self, path, check_resume_settings=False):
         """Load a checkpoint and check that it matches this run."""
         state = torch.load(path, map_location=self.device, weights_only=False)
+        if check_resume_settings:
+            if "seed" not in state or "batch_size" not in state:
+                raise ValueError(
+                    "Checkpoint lacks saved seed or batch size; start a new run"
+                )
+            if "device_type" not in state:
+                raise ValueError("Checkpoint lacks saved device type; start a new run")
+            if state.get("seed") != self.seed:
+                raise ValueError("Checkpoint seed does not match this run")
+            if state.get("batch_size") != self.batch_size:
+                raise ValueError("Checkpoint batch size does not match this run")
+            if state["device_type"] != self.device.type:
+                raise ValueError("Checkpoint device does not match this run")
         if state["preprocessor_hash"] != self.preprocessor_hash:
             raise ValueError("Checkpoint preprocessing does not match this data")
         if state.get("loss", "huber") != self.loss:
@@ -200,7 +216,19 @@ class FullMlpRun:
         history_path = self.output_dir / "history.json"
         history = []
         if resume:
-            epoch_done, best_mae, saved_history = self.restore(last_path)
+            checkpoint_path = last_path if last_path.exists() else best_path
+            if last_path.exists() and best_path.exists():
+                last_epoch = torch.load(
+                    last_path, map_location="cpu", weights_only=False
+                )["epoch"]
+                best_epoch = torch.load(
+                    best_path, map_location="cpu", weights_only=False
+                )["epoch"]
+                if best_epoch > last_epoch:
+                    checkpoint_path = best_path
+            epoch_done, best_mae, saved_history = self.restore(
+                checkpoint_path, check_resume_settings=True
+            )
             if saved_history is not None:
                 history = saved_history
             elif history_path.exists():
@@ -268,10 +296,10 @@ class FullMlpRun:
                 "rmse": (train_squared / train_count) ** 0.5,
             }
             mae = validation["mlp"]["mae"]
-            if mae < best_mae:
+            improved = mae < best_mae
+            if improved:
                 best_mae = mae
                 epochs_without_improvement = 0
-                self.checkpoint(best_path, epoch + 1, best_mae)
             else:
                 epochs_without_improvement += 1
             history.append(
@@ -282,6 +310,8 @@ class FullMlpRun:
                     "validation": validation["mlp"],
                 }
             )
+            if improved:
+                self.checkpoint(best_path, epoch + 1, best_mae, history)
             self.checkpoint(last_path, epoch + 1, best_mae, history)
             history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
             print("epoch", epoch + 1, "validation_mae", mae)
