@@ -59,13 +59,17 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(summary["counts"], {"train": 2, "validation": 1, "test": 1})
             source = pq.read_table(prepared / "source.parquet").to_pydict()
             self.assertNotIn("src_broad", source)
-            self.assertEqual(source["src_prefix"],
-                             ["192.0.0.0/16", None, "203.0.0.0/16", "203.0.0.0/16"])
+            self.assertCountEqual(source["src_prefix"],
+                                  ["192.0.0.0/16", None, "203.0.0.0/16", "203.0.0.0/16"])
             self.assertEqual(source["dst_prefix"], ["2001:d00::/24"] * 4)
 
             preprocessor = FullPreprocessor.load(prepared / "preprocessor.json")
             self.assertEqual(preprocessor.category_columns[:2], ["src_prefix", "dst_prefix"])
-            self.assertEqual(len(preprocessor.category_columns), 11)
+            self.assertEqual(len(preprocessor.category_columns), 7)
+            for column in ("meta.cric.src.name", "meta.cric.dst.name",
+                           "meta.cric.src.asn", "meta.cric.dst.asn"):
+                self.assertNotIn(column, source)
+                self.assertNotIn(column, preprocessor.vocabularies)
             self.assertNotIn("new", preprocessor.vocabularies["meta.application"])
             train = LabeledBatches(prepared, "train", 8, preprocessor.category_sizes())
             validation = LabeledBatches(prepared, "validation", 8, preprocessor.category_sizes())

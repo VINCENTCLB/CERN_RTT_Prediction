@@ -18,8 +18,6 @@ class FullPreprocessor:
         ]
         self.category_columns = [
             "src_prefix", "dst_prefix",
-            "meta.cric.src.name", "meta.cric.dst.name",
-            "meta.cric.src.asn", "meta.cric.dst.asn",
             "meta.application", "meta.experiment_name",
             "meta.activity_id", "meta.ip_version", "meta.syslog.hostname",
         ]
@@ -93,8 +91,7 @@ class FullPreprocessor:
         categories = np.empty((len(frame), len(self.category_columns)), dtype=np.int64)
         for index, column in enumerate(self.category_columns):
             source = frame[column]
-            if column in ("meta.cric.src.asn", "meta.cric.dst.asn",
-                          "meta.activity_id", "meta.ip_version"):
+            if column in ("meta.activity_id", "meta.ip_version"):
                 source = source.astype("Int64")
             values = source.astype("string").map(self.vocabularies[column]).fillna(1)
             categories[:, index] = values.to_numpy(dtype=np.int64)

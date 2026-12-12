@@ -50,6 +50,7 @@ class PrepareSampleTests(unittest.TestCase):
             self.assertEqual(train["flow_id"], ["a"])
             self.assertEqual(validation["flow_id"], ["c"])
             self.assertEqual(train["meta.src_ip"], ["192.0.2.1"])
+            self.assertFalse(any(column.startswith("meta.cric.") for column in train))
             self.assertNotIn("flow_end", train)
             self.assertNotIn("end_rtt", train)
             with self.assertRaisesRegex(ValueError, "new output directory"):
