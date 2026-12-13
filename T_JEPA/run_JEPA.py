@@ -115,6 +115,9 @@ class JepaExperimentConfig:
     )
     mask_sampler: MaskSamplerFn | None = field(default=None, repr=False)
 
+    # Sweeps use validation for selection and leave the test files unopened.
+    include_test: bool = True
+
 
 class JepaPipelineRunner:
     """Encapsulates data preparation, Phase 1 pretraining, Phase 2 fine-tuning, and evaluation."""
@@ -302,7 +305,10 @@ class JepaPipelineRunner:
         )
         
         self.close()
-        for split in ("train", "validation", "test"):
+        splits = ("train", "validation")
+        if self.config.include_test:
+            splits += ("test",)
+        for split in splits:
             feat_file = prep_dir / f"{split}_features.parquet"
             tgt_file = prep_dir / f"{split}_targets.parquet"
             if not feat_file.exists():
