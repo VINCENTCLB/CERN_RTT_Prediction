@@ -219,7 +219,6 @@ class JEPA(nn.Module):
         use_target_encoder: bool = True,
         freeze_encoder: bool = True,
     ) -> dict[str, torch.Tensor]:
-        self.rtt_head.train()
         enc = self.target_encoder if use_target_encoder else self.context_encoder
 
         if freeze_encoder:
@@ -236,6 +235,11 @@ class JEPA(nn.Module):
             use_target_encoder=use_target_encoder,
             freeze_encoder=freeze_encoder,
         )
+        return self.probe_step(pooled, target_delta_rtt)
+
+    def probe_step(self, pooled, target_delta_rtt):
+        """Use exactly the same regression loss with live or cached embeddings."""
+        self.rtt_head.train()
         pred_delta_rtt = self.rtt_head(pooled).squeeze(-1)
         target = target_delta_rtt.view(-1).to(pred_delta_rtt.dtype)
         loss = F.smooth_l1_loss(pred_delta_rtt, target, beta=self.huber_beta)

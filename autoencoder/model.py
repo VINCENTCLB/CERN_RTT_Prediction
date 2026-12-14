@@ -37,19 +37,22 @@ class MaskedAutoencoder(nn.Module):
         """Return one vector per complete flow for a downstream RTT probe."""
         return self.encoder(x_cat=x_cat, x_cont=x_num).mean(dim=1)
 
-    def reconstruct(self, x_num, x_cat, visible):
-        """Return the hidden mask, numerical predictions and masked categorical logits."""
+    def _decode(self, x_num, x_cat, visible):
         tokens = self.encoder(x_cat=x_cat, x_cont=x_num, masks=visible)
         latent = self.decoder(tokens.mean(dim=1))
         hidden = torch.ones(
             (len(x_num), self.encoder.num_tokens), dtype=torch.bool, device=x_num.device
         )
         hidden.scatter_(1, visible, False)
-        # Project only masked rows into each potentially large vocabulary.
+        return hidden, self.numeric_head(latent), latent
+
+    def reconstruct(self, x_num, x_cat, visible):
+        """Return the hidden mask, numerical predictions and masked categorical logits."""
+        hidden, numbers, latent = self._decode(x_num, x_cat, visible)
         logits = [
             head(latent[hidden[:, col]]) for col, head in enumerate(self.category_heads)
         ]
-        return hidden, self.numeric_head(latent), logits
+        return hidden, numbers, logits
 
     def forward(self, x_num, x_cat, mask_ratio):
         """Average squared error or cross-entropy over the hidden cells."""
@@ -65,11 +68,14 @@ class MaskedAutoencoder(nn.Module):
         total = self.encoder.num_tokens
         masked = min(total - 1, max(1, round(total * mask_ratio)))
         order = torch.rand(len(x_num), total, device=x_num.device).argsort(dim=1)
-        hidden, numbers, logits = self.reconstruct(x_num, x_cat, order[:, masked:])
+        hidden, numbers, latent = self._decode(x_num, x_cat, order[:, masked:])
+        # Fixed shapes avoid synchronizing CUDA for every boolean-indexed tensor.
         # FlowVisionTransformer tokenizes categorical columns first.
         numeric_mask = hidden[:, len(self.category_heads) :]
-        loss = F.mse_loss(numbers[numeric_mask], x_num[numeric_mask], reduction="sum")
-        for col, scores in enumerate(logits):
-            labels = x_cat[hidden[:, col], col]
-            loss = loss + F.cross_entropy(scores, labels, reduction="sum")
+        loss = (numbers - x_num).masked_fill(~numeric_mask, 0).square().sum()
+        for col, head in enumerate(self.category_heads):
+            labels = x_cat[:, col].masked_fill(~hidden[:, col], -100)
+            loss = loss + F.cross_entropy(
+                head(latent), labels, ignore_index=-100, reduction="sum"
+            )
         return loss / (len(x_num) * masked)

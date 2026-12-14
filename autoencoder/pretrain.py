@@ -12,6 +12,7 @@ import yaml
 from autoencoder.model import MaskedAutoencoder
 from processing.prepared_files import check_split
 from processing.preprocessor import FullPreprocessor
+from processing.training import progress, restore_pretraining, save_pretraining
 from tiny_jepa.run import read_features
 
 
@@ -19,8 +20,11 @@ def reconstruction_epoch(model, path, config, kwargs, device, optimizer=None):
     model.train(optimizer is not None)
     total = torch.zeros((), device=device)
     count = 0
-    for _, x_num, x_cat in read_features(
+    batches = read_features(
         path, config["batch_size"], kwargs["num_numeric"], kwargs["category_sizes"]
+    )
+    for _, x_num, x_cat in progress(
+        batches, pq.read_metadata(path).num_rows, path.stem
     ):
         if optimizer is not None:
             optimizer.zero_grad(set_to_none=True)
@@ -37,14 +41,17 @@ def reconstruction_epoch(model, path, config, kwargs, device, optimizer=None):
     return total.item() / count
 
 
-def train(data_dir, output_dir, config, seed, device):
+def train(data_dir, output_dir, config, seed, device, *, resume=False):
     torch.manual_seed(seed)
     if config["epochs"] < 1 or config["batch_size"] < 1:
         raise ValueError("epochs and batch_size must be positive")
     if config["embed_dim"] % config["num_heads"]:
         raise ValueError("embed_dim must be divisible by num_heads")
+    pair_ids = []
     for split in ("train", "validation"):
-        check_split(split, pq.read_metadata(data_dir / f"{split}_features.parquet"))
+        metadata = pq.read_metadata(data_dir / f"{split}_features.parquet")
+        check_split(split, metadata)
+        pair_ids.append(metadata.metadata.get(b"pair_id"))
     state = data_dir / "preprocessor.json"
     prep = FullPreprocessor.load(state)
     kwargs = {k: config[k] for k in ("embed_dim", "num_heads", "depth", "hidden_width")}
@@ -56,11 +63,44 @@ def train(data_dir, output_dir, config, seed, device):
         model.parameters(), lr=config["lr"], weight_decay=config["weight_decay"]
     )
     output_dir.mkdir(parents=True, exist_ok=True)
-    if any(output_dir.iterdir()):
+    last = output_dir / "last.pt"
+    if any(output_dir.iterdir()) and not (resume and last.is_file()):
         raise FileExistsError(f"Choose an empty output directory: {output_dir}")
-    best = float("inf")
-    history = []
-    for epoch in range(1, config["epochs"] + 1):
+    settings = {
+        "config": config,
+        "seed": seed,
+        "device": torch.device(device).type,
+        "pair_ids": pair_ids,
+        "preprocessor_hash": hashlib.sha256(state.read_bytes()).hexdigest(),
+    }
+    history = (
+        restore_pretraining(last, model, optimizer, settings)
+        if resume and last.is_file()
+        else []
+    )
+
+    def publish_best():
+        checkpoint = {
+            "model": model.state_dict(),
+            "model_kwargs": kwargs,
+            "config": config,
+            "preprocessor_hash": settings["preprocessor_hash"],
+            "seed": seed,
+            "epoch": len(history),
+            "validation_loss": history[-1]["validation_loss"],
+        }
+        temporary = output_dir / "best.tmp"
+        torch.save(checkpoint, temporary)
+        temporary.replace(output_dir / "best.pt")
+
+    best = min(history, key=lambda row: row["validation_loss"], default=None)
+    if best is not None:
+        if best["epoch"] == len(history):
+            publish_best()  # Recover an interruption between last.pt and best.pt.
+        elif not (output_dir / "best.pt").exists():
+            raise ValueError("Missing earlier best.pt for pretraining")
+    for epoch in range(len(history) + 1, config["epochs"] + 1):
+        print(f"AE pretraining epoch {epoch}/{config['epochs']}", flush=True)
         training = reconstruction_epoch(
             model,
             data_dir / "train_features.parquet",
@@ -85,20 +125,10 @@ def train(data_dir, output_dir, config, seed, device):
             f"epoch {epoch} | reconstruction train {training:.5f} val {validation:.5f}",
             flush=True,
         )
-        if validation < best:
-            best = validation
-            checkpoint = {
-                "model": model.state_dict(),
-                "model_kwargs": kwargs,
-                "config": config,
-                "preprocessor_hash": hashlib.sha256(state.read_bytes()).hexdigest(),
-                "seed": seed,
-                "epoch": epoch,
-                "validation_loss": validation,
-            }
-            temporary = output_dir / "best.tmp"
-            torch.save(checkpoint, temporary)
-            temporary.replace(output_dir / "best.pt")
+        save_pretraining(last, model, optimizer, history, settings)
+        if best is None or validation < best["validation_loss"]:
+            best = history[-1]
+            publish_best()
     (output_dir / "history.json").write_text(json.dumps(history, indent=2))
     return output_dir / "best.pt"
 
@@ -110,9 +140,22 @@ def main():
     parser.add_argument("--config", type=Path, default=Path("configs/ae_pretrain.yaml"))
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--batch-size", type=int, help="Override the configured batch size"
+    )
     args = parser.parse_args()
     config = yaml.safe_load(args.config.read_text())
-    train(args.data_dir, args.output_dir, config, args.seed, args.device)
+    if args.batch_size is not None:
+        config["batch_size"] = args.batch_size
+    train(
+        args.data_dir,
+        args.output_dir,
+        config,
+        args.seed,
+        args.device,
+        resume=args.resume,
+    )
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from torch import nn
 from autoencoder.model import MaskedAutoencoder
 from MLP.batches import LabeledBatches
 from processing.preprocessor import FullPreprocessor
+from processing.training import FrozenBatches, progress
 
 
 def _load(data_dir, checkpoint, device):
@@ -46,11 +47,20 @@ def _open(data_dir, prep, split):
 
 
 @torch.no_grad()
+def _embedding(model, numbers, categories, device):
+    if categories is None:
+        return numbers.to(device)  # Already pooled by FrozenBatches.
+    return model.encode(numbers.to(device), categories.to(device))
+
+
+@torch.no_grad()
 def _score(data, model, head, prep, batch_size, device):
     head.eval()
     absolute = squared = 0.0
-    for numbers, categories, labels in data.batches(batch_size):
-        embedding = model.encode(numbers.to(device), categories.to(device))
+    for numbers, categories, labels in progress(
+        data.batches(batch_size), data.count, "AE scoring"
+    ):
+        embedding = _embedding(model, numbers, categories, device)
         scaled = head(embedding).squeeze(-1).cpu().numpy().astype(np.float64)
         errors = scaled * prep.target_scale + prep.target_center - labels
         absolute += float(np.abs(errors).sum())
@@ -64,7 +74,9 @@ def _score(data, model, head, prep, batch_size, device):
     }
 
 
-def train(data_dir, pretrained, output_dir, config, seed, device):
+def train(
+    data_dir, pretrained, output_dir, config, seed, device, *, cache_embeddings=False
+):
     """Select the best probe by validation MAE in original delta-RTT units."""
     data_dir, output_dir = Path(data_dir), Path(output_dir)
     for key in ("batch_size", "epochs", "hidden_width", "patience"):
@@ -90,13 +102,20 @@ def train(data_dir, pretrained, output_dir, config, seed, device):
         _open(data_dir, prep, "train") as training,
         _open(data_dir, prep, "validation") as validation,
     ):
+        if cache_embeddings:
+
+            def encode(numbers, categories):
+                return model.encode(numbers.to(device), categories.to(device))
+
+            training = FrozenBatches(training, encode, "train")
+            validation = FrozenBatches(validation, encode, "validation")
         for epoch in range(1, config["epochs"] + 1):
             head.train()
-            for numbers, categories, labels in training.batches(
-                batch_size, shuffle=True, seed=seed + epoch
+            batches = training.batches(batch_size, shuffle=True, seed=seed + epoch)
+            for numbers, categories, labels in progress(
+                batches, training.count, f"AE probe epoch {epoch}"
             ):
-                with torch.no_grad():
-                    embedding = model.encode(numbers.to(device), categories.to(device))
+                embedding = _embedding(model, numbers, categories, device)
                 target = (labels - prep.target_center) / prep.target_scale
                 target = torch.as_tensor(target, dtype=torch.float32, device=device)
                 loss = nn.functional.l1_loss(head(embedding).squeeze(-1), target)
@@ -107,6 +126,10 @@ def train(data_dir, pretrained, output_dir, config, seed, device):
                 optimizer.step()
 
             metrics = _score(validation, model, head, prep, batch_size, device)
+            print(
+                f"AE probe epoch {epoch} | validation MAE {metrics['mae']:.5f}",
+                flush=True,
+            )
             history.append({"epoch": epoch, **metrics})
             if best is None or metrics["mae"] < best["mae"]:
                 best = {
@@ -171,6 +194,11 @@ def main():
     fit.add_argument("--seed", type=int, required=True)
     fit.add_argument("--pretrained", type=Path, required=True)
     fit.add_argument("--output-dir", type=Path, required=True)
+    fit.add_argument(
+        "--cache-embeddings",
+        action="store_true",
+        help="Cache train and validation encodings in RAM",
+    )
     score.add_argument("--checkpoint", type=Path, required=True)
     score.add_argument("--split", choices=("validation", "test"), required=True)
     score.add_argument("--output", type=Path)
@@ -184,6 +212,7 @@ def main():
             config,
             args.seed,
             args.device,
+            cache_embeddings=args.cache_embeddings,
         )
     else:
         result = evaluate(args.data_dir, args.checkpoint, args.split, args.device)

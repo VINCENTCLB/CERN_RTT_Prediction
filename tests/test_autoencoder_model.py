@@ -65,3 +65,28 @@ class MaskedAutoencoderTests(unittest.TestCase):
             self.assertTrue(torch.isfinite(loss))
         with self.assertRaises(ValueError):
             self.model(self.numbers, self.categories, 1.0)
+
+    def test_fixed_shape_loss_and_gradients_match_masked_rows(self):
+        # Include a column with no masked rows and a short final batch.
+        for n in (1, 5):
+            x = torch.randn(n, 2)
+            cat = torch.stack([torch.randint(size, (n,)) for size in (3, 4)], dim=1)
+            ranks = torch.rand(n, 4)
+            ranks[:, 0] = 2
+            with patch("autoencoder.model.torch.rand", return_value=ranks):
+                actual = self.model(x, cat, 0.5)
+            hidden, numbers, logits = self.model.reconstruct(
+                x, cat, ranks.argsort(1)[:, 2:]
+            )
+            mask = hidden[:, 2:]
+            reference = (numbers[mask] - x[mask]).square().sum()
+            for col, scores in enumerate(logits):
+                reference += torch.nn.functional.cross_entropy(
+                    scores, cat[hidden[:, col], col], reduction="sum"
+                )
+            reference /= n * 2
+            torch.testing.assert_close(actual, reference)
+            grads = torch.autograd.grad(actual, self.model.parameters())
+            expected = torch.autograd.grad(reference, self.model.parameters())
+            for a, b in zip(grads, expected):
+                torch.testing.assert_close(a, b)
