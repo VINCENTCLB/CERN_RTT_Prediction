@@ -1,6 +1,7 @@
 """Regression checks for validating many runs against one prepared split."""
 
 import json
+import shutil
 from statistics import mean, stdev
 
 import pandas as pd
@@ -8,8 +9,30 @@ import pytest
 from test_jepa_best_checkpoint_eval import _write_synthetic_prepared_cache
 from test_jepa_pipeline_runner import _create_tiny_dataset
 
-from T_JEPA.run_JEPA import JepaExperimentConfig
+from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
 from T_JEPA.sweep import run_sweep
+
+
+def test_sweep_rejects_targets_from_another_preparation(tmp_path):
+    dataset = _create_tiny_dataset(tmp_path)
+    caches = []
+    for name in ("first", "second"):
+        config = JepaExperimentConfig(
+            output_dir=tmp_path / name, dataset_dir=dataset, sample_train_rows=1,
+            sample_val_rows=1, sample_hash_threshold=1000, device="cpu", save_plots=False,
+        )
+        caches.append(JepaPipelineRunner(config).prepare_cache())
+
+    first, second = caches
+    shutil.copyfile(second / "validation_targets.parquet", first / "validation_targets.parquet")
+    output = tmp_path / "sweep"
+    config = JepaExperimentConfig(
+        output_dir=output, prepared_dir=first, device="cpu", save_plots=False,
+        pretrain_epochs=1, finetune_epochs=1,
+    )
+    with pytest.raises(ValueError, match="pair IDs"):
+        run_sweep(config, [42], [0.001])
+    assert not output.exists()
 
 
 def test_sweep_uses_validation_only_and_preserves_completed_runs(tmp_path):

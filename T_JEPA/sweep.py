@@ -9,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.parquet as pq
 
+from T_JEPA.batch_JEPA import check_labeled_pair
 from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
 
 
@@ -18,10 +19,9 @@ def check_prepared_data(directory):
     for split in ("train", "validation"):
         features = pq.read_metadata(directory / f"{split}_features.parquet")
         targets = pq.read_metadata(directory / f"{split}_targets.parquet")
-        if not features.num_rows or features.num_rows != targets.num_rows:
-            raise ValueError(
-                f"Expected nonempty, matching {split} features and targets"
-            )
+        check_labeled_pair(split, features, targets)
+        if not features.num_rows:
+            raise ValueError(f"Prepared {split} split is empty")
 
 
 def run_sweep(config, seeds, rates):

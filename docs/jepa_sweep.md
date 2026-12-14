@@ -10,6 +10,8 @@ Start with a cache from the shared preprocessing pipeline. It needs
 validation. The sweep sets `include_test=False` before opening any loaders,
 even when the cache contains test files. Each run loads the checkpoint with
 the lowest validation MAE before recording MAE and RMSE in source RTT units.
+Each feature file and its target file must share the same `pair_id` and `split`
+in their Parquet metadata. Regenerate older caches that lack these fields.
 
 ```bash
 uv run --locked python -m T_JEPA.sweep --prepared-dir data/prepared --output-dir data/jepa-sweep --seeds 42 43 44 --pretrain-lrs 0.001 0.0003 0.003

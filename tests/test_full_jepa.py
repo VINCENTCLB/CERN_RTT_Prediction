@@ -16,7 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from MLP.prepare_sample import prepare_sample
-from T_JEPA.batch_JEPA import LabeledBatches
+from T_JEPA.batch_JEPA import LabeledBatches, new_pair_metadata
 from T_JEPA.JEPA import JEPA
 from architecture.model import ftransformer_tiny, netflow_predictor
 from processing.preprocessor import FullPreprocessor
@@ -44,11 +44,12 @@ def write_split_cache(df: pd.DataFrame, preprocessor: FullPreprocessor, out_dir:
     n_rows = len(df)
     ids = pa.array(np.arange(n_rows, dtype=np.int64))
 
+    metadata = new_pair_metadata(split)
     feat_schema = pa.schema([
         ("row_id", pa.int64()),
         ("x_num", pa.list_(pa.float32(), numbers.shape[1])),
         ("x_cat", pa.list_(pa.int64(), categories.shape[1])),
-    ])
+    ], metadata=metadata)
     with pq.ParquetWriter(out_dir / f"{split}_features.parquet", feat_schema) as writer:
         writer.write_table(
             pa.table({
@@ -62,7 +63,7 @@ def write_split_cache(df: pd.DataFrame, preprocessor: FullPreprocessor, out_dir:
             })
         )
 
-    tgt_schema = pa.schema([("row_id", pa.int64()), ("y", pa.float64())])
+    tgt_schema = pa.schema([("row_id", pa.int64()), ("y", pa.float64())], metadata=metadata)
     with pq.ParquetWriter(out_dir / f"{split}_targets.parquet", tgt_schema) as writer:
         writer.write_table(
             pa.table({

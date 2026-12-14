@@ -21,7 +21,7 @@ from MLP.prepare import FullDataPreparation
 from MLP.prepare_sample import prepare_sample
 from processing.feature_builder import FeatureBuilder
 from processing.preprocessor import FullPreprocessor
-from T_JEPA.batch_JEPA import LabeledBatches
+from T_JEPA.batch_JEPA import LabeledBatches, new_pair_metadata
 from T_JEPA.JEPA import JEPA
 from T_JEPA.plotting import JepaPlotter
 
@@ -152,11 +152,12 @@ class JepaPipelineRunner:
         n_rows = len(frame)
         row_ids = pa.array(np.arange(n_rows, dtype=np.int64))
 
+        metadata = new_pair_metadata(split)
         feat_schema = pa.schema([
             ("row_id", pa.int64()),
             ("x_num", pa.list_(pa.float32(), numbers.shape[1])),
             ("x_cat", pa.list_(pa.int64(), categories.shape[1])),
-        ])
+        ], metadata=metadata)
         with pq.ParquetWriter(out_dir / f"{split}_features.parquet", feat_schema) as writer:
             writer.write_table(
                 pa.table({
@@ -171,7 +172,7 @@ class JepaPipelineRunner:
             )
 
         if include_targets and "delta_rtt" in frame.columns:
-            tgt_schema = pa.schema([("row_id", pa.int64()), ("y", pa.float64())])
+            tgt_schema = pa.schema([("row_id", pa.int64()), ("y", pa.float64())], metadata=metadata)
             with pq.ParquetWriter(out_dir / f"{split}_targets.parquet", tgt_schema) as writer:
                 writer.write_table(
                     pa.table({
