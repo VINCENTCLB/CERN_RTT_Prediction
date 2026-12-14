@@ -36,7 +36,7 @@ Aurore Ruobing Zhang\\
 
 \section{Introduction}
 
-Round-trip time (RTT) can change during a network flow. Predicting this change could help us understand how network delay develops. The model must use information available when the start RTT is observed. End-of-flow measurements define the target, but they are unavailable at prediction time.
+Round-trip time (RTT) can change during a network flow. Predicting this change could help us understand the network traffic and how network delay develops. The model must use information available when the start RTT is observed. End-of-flow measurements define the target, but they are unavailable at prediction time.
 
 Self-supervised learning can learn from flow features without using RTT labels during pretraining. A masked autoencoder reconstructs hidden feature values. A JEPA-style model predicts representations of hidden features. These different training objectives lead to our central question:
 
@@ -66,7 +66,7 @@ After the start RTT is observed, we predict the change in RTT:
 \Delta\mathrm{RTT}
 = \mathrm{RTT}_{\mathrm{end}}-\mathrm{RTT}_{\mathrm{start}}.
 \]
-End RTT, flow end time, and other end-of-flow fields are used to construct or validate labels. They are excluded from the model inputs.
+End RTT, flow end time, and other end-of-flow fields are used to construct or validate labels. They are excluded from the model inputs to prevent data leakage.
 
 The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records. The rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. \todo{Confirm the physical RTT unit with Carmen.}
 
