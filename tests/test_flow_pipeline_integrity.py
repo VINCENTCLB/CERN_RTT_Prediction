@@ -21,7 +21,6 @@ from tiny_jepa import prepare as tiny_prepare, run as tiny_run
 
 @pytest.fixture
 def raw(tmp_path):
-    torch.set_num_threads(1)
     data = tmp_path / "source" / "student_dataset"
     data.mkdir(parents=True)
     (data / "splits.json").write_text(json.dumps({
@@ -154,11 +153,11 @@ def test_target_receives_final_optimizer_step(cache, tmp_path):
         runner.close()
 
 
-def interrupt_after_first_epoch(runner, monkeypatch):
+def interrupt_after_epoch(runner, monkeypatch, stop_epoch=1):
     original = runner.save_checkpoint
     def save_then_interrupt(path, epoch, metric, **kwargs):
         original(path, epoch, metric, **kwargs)
-        if path.name == "last.pt" and epoch == 1:
+        if path.name == "last.pt" and epoch == stop_epoch:
             raise InterruptedError("simulated interruption after checkpoint")
     monkeypatch.setattr(runner, "save_checkpoint", save_then_interrupt)
     with pytest.raises(InterruptedError):
@@ -169,8 +168,10 @@ def test_prepared_resume_reproduces_uninterrupted_training(cache, tmp_path, monk
     complete = tmp_path / "complete"
     resumed = tmp_path / "resumed"
     jepa(complete, cache).run()
-    interrupt_after_first_epoch(jepa(resumed, cache), monkeypatch)
+    next_random = torch.rand(4)
+    interrupt_after_epoch(jepa(resumed, cache), monkeypatch)
     jepa(resumed, cache).run(resume=True)
+    torch.testing.assert_close(torch.rand(4), next_random, rtol=0, atol=0)
     def final_validation(directory):
         history = json.loads((directory / "history.json").read_text())
         return history[-1]["validation"]["mae"]
@@ -184,9 +185,50 @@ def test_prepared_resume_reproduces_uninterrupted_training(cache, tmp_path, monk
 def test_raw_resume_reuses_its_own_prepared_cache(raw, tmp_path, monkeypatch):
     settings = dict(dataset_dir=raw, sample_train_rows=8, sample_val_rows=3, sample_hash_threshold=1000)
     directory = tmp_path / "raw-run"
-    interrupt_after_first_epoch(jepa(directory, **settings), monkeypatch)
+    interrupt_after_epoch(jepa(directory, **settings), monkeypatch)
     assert (directory / "last.pt").is_file()
-    assert jepa(directory, **settings).run(resume=True)["stopped_epoch"] == 4
+    resumed = jepa(directory, **settings)
+    monkeypatch.setattr(resumed, "pretrain", lambda *args: pytest.fail("Repeated pretraining"))
+    assert resumed.run(resume=True)["stopped_epoch"] == 4
+
+
+def test_resume_preserves_early_stopping_at_checkpoint(cache, tmp_path, monkeypatch):
+    original_eval = JepaPipelineRunner.evaluate_split
+
+    def constant_validation(runner, split, **kwargs):
+        metrics = original_eval(runner, split, **kwargs)
+        if kwargs.get("phase") == "validation":
+            metrics["jepa"]["mae"] = 1.0
+        return metrics
+
+    monkeypatch.setattr(JepaPipelineRunner, "evaluate_split", constant_validation)
+    directory = tmp_path / "early-stop"
+    interrupt_after_epoch(jepa(directory, cache, patience=1), monkeypatch, stop_epoch=2)
+    result = jepa(directory, cache, patience=1).run(resume=True)
+    assert (result["best_epoch"], result["stopped_epoch"], result["stop_reason"]) == (1, 2, "early_stopping")
+
+
+def test_resume_rejects_changed_seed_or_prepared_files(raw, cache, tmp_path, monkeypatch):
+    directory = tmp_path / "interrupted"
+    interrupt_after_epoch(jepa(directory, cache), monkeypatch)
+    with pytest.raises(ValueError, match="seed"):
+        jepa(directory, cache, seed=43).run(resume=True)
+    second_cache = prepare(raw, tmp_path / "new-preparation")
+    with pytest.raises(ValueError, match="prepared"):
+        jepa(directory, second_cache).run(resume=True)
+
+
+def test_older_checkpoint_loads_for_scoring_and_explains_why_resume_fails(cache, tmp_path, monkeypatch):
+    directory = tmp_path / "legacy-run"
+    runner = jepa(directory, cache)
+    interrupt_after_epoch(runner, monkeypatch)
+    path = directory / "last.pt"
+    weights_only = torch.load(path, map_location="cpu", weights_only=True)
+    del weights_only["training"]
+    torch.save(weights_only, path)
+    assert runner.load_checkpoint(path) == (1, weights_only["best_mae"])
+    with pytest.raises(ValueError, match="older checkpoint has no optimizer state"):
+        jepa(directory, cache).run(resume=True)
 
 
 def test_comparison_rejects_different_validation_flows(raw, cache, tmp_path):

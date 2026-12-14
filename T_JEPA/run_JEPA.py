@@ -635,31 +635,37 @@ class JepaPipelineRunner:
             for name, (abs_sum, sq_sum) in totals.items()
         }
 
-    def save_checkpoint(self, path: Path, epoch: int, best_mae: float) -> None:
-        """Persist JEPA state dict, optimizer state, and metadata atomically."""
+    def _checkpoint_config(self) -> dict:
+        return {
+            key: str(value) if isinstance(value, Path) else value
+            for key, value in asdict(self.config).items() if not callable(value)
+        }
+
+    def save_checkpoint(self, path: Path, epoch: int, best_mae: float, *, training=None) -> None:
+        """Save weights atomically. The latest checkpoint also carries the state for resume."""
         assert self.model is not None and self.preprocessor_hash is not None
         state = {
-            "epoch": epoch,
-            "best_mae": best_mae,
-            "preprocessor_hash": self.preprocessor_hash,
-            "config": {
-                k: str(v) if isinstance(v, Path) else v
-                for k, v in asdict(self.config).items()
-                if not callable(v)
-            },
-            "model": self.model.state_dict(),
+            "epoch": epoch, "best_mae": best_mae, "preprocessor_hash": self.preprocessor_hash,
+            "config": self._checkpoint_config(), "model": self.model.state_dict(),
         }
+        if training is not None:
+            state["training"] = training
         tmp_path = path.with_suffix(".tmp")
         torch.save(state, tmp_path)
         tmp_path.replace(path)
 
-    def load_checkpoint(self, path: Path) -> tuple[int, float]:
-        """Restore a saved JEPA checkpoint after validating preprocessing compatibility."""
+    def _restore_checkpoint(self, path: Path) -> dict:
         assert self.model is not None and self.preprocessor_hash is not None
-        state = torch.load(path, map_location=self.device, weights_only=False)
+        # RNG state tensors must stay on CPU, including the saved CUDA RNG state.
+        state = torch.load(path, map_location="cpu", weights_only=True)
         if state.get("preprocessor_hash") != self.preprocessor_hash:
             raise ValueError("Checkpoint preprocessor_hash does not match active dataset")
         self.model.load_state_dict(state["model"])
+        return state
+
+    def load_checkpoint(self, path: Path) -> tuple[int, float]:
+        """Load a checkpoint for scoring, including older weights-only checkpoints."""
+        state = self._restore_checkpoint(path)
         return int(state["epoch"]), float(state["best_mae"])
 
     def finetune_and_evaluate(self, log_dir: Path, resume: bool = False) -> dict:
@@ -679,14 +685,6 @@ class JepaPipelineRunner:
         best_epoch: int | None = None
         history: list[dict] = []
 
-        if resume:
-            epoch_done, best_mae = self.load_checkpoint(last_path)
-            if best_path.exists():
-                best_ckpt = torch.load(best_path, map_location=self.device)
-                best_epoch = int(best_ckpt["epoch"])
-            if history_path.exists():
-                history = json.loads(history_path.read_text(encoding="utf-8"))
-                
         param_groups = [{"params": self.model.rtt_head.parameters(), "lr": cfg.head_lr}]
         if not cfg.freeze_encoder:
             active_enc = (
@@ -696,15 +694,50 @@ class JepaPipelineRunner:
 
         optimizer = torch.optim.AdamW(param_groups, weight_decay=cfg.finetune_weight_decay)
 
-        epochs_without_improvement = 0
-        stopped_early = False
-        has_val = "validation" in self.loaders and self.loaders["validation"].include_targets
-        if not has_val:
-            raise ValueError(
-                "Validation labels are required to select the best checkpoint and run final evaluation."
-            )
-        
+        validation = self.loaders.get("validation")
+        if validation is None or not validation.include_targets:
+            raise ValueError("Validation labels are required for checkpoint selection.")
+        training = self.loaders["train"]
+        if not training.include_targets:
+            raise ValueError("Training labels are required for RTT fine-tuning.")
+        pair_ids = {"train": training.pair_id, "validation": validation.pair_id}
+        if resume:
+            checkpoint = self._restore_checkpoint(last_path)
+            saved = checkpoint.get("training")
+            if saved is None:
+                raise ValueError("This older checkpoint has no optimizer state for resume. Start a new run.")
+            if saved["pair_ids"] != pair_ids or saved["device_type"] != self.device.type:
+                raise ValueError("Resume requires the same prepared training and validation files and device type.")
+            # Prepared files and the resolved device type were checked above.
+            runtime_settings = {
+                "output_dir", "dataset_dir", "prepared_dir", "device",
+                "save_plots", "include_test", "finetune_epochs",
+            }
+            for key, value in self._checkpoint_config().items():
+                if key not in runtime_settings and value != checkpoint["config"].get(key):
+                    raise ValueError(f"Cannot resume with a different {key}")
+            epoch_done = checkpoint["epoch"]
+            if cfg.finetune_epochs < epoch_done:
+                raise ValueError("Requested fewer epochs than the checkpoint already completed.")
+            best_mae, best_epoch = checkpoint["best_mae"], saved["best_epoch"]
+            history = saved["history"]
+            optimizer.load_state_dict(saved["optimizer"])
+            torch.set_rng_state(saved["torch_rng"])
+            if self.device.type == "cuda":
+                torch.cuda.set_rng_state(saved["cuda_rng"], self.device)
+            # last.pt is committed first. Repair best.pt and history after an interrupted write.
+            if best_epoch == epoch_done:
+                self.save_checkpoint(best_path, best_epoch, best_mae)
+            elif not best_path.exists():
+                raise ValueError("The earlier validation-selected best.pt is missing.")
+            history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+            del saved, checkpoint
+
+        epochs_without_improvement = epoch_done - (best_epoch or 0)
+        stopped_early = bool(cfg.patience and epochs_without_improvement >= cfg.patience)
         for epoch in range(epoch_done, cfg.finetune_epochs):
+            if stopped_early:
+                break
             batch_csv = log_dir / f"finetune_batches_epoch_{epoch + 1}.csv"
             train_abs = 0.0
             train_sq = 0.0
@@ -761,10 +794,8 @@ class JepaPipelineRunner:
                     phase="train_eval",
                     max_batches=cfg.max_eval_train_batches,
                 )
-                val_metrics = (
-                    self.evaluate_split("validation", writer=writer, epoch=epoch + 1, phase="validation")
-                    if has_val
-                    else None
+                val_metrics = self.evaluate_split(
+                    "validation", writer=writer, epoch=epoch + 1, phase="validation"
                 )
 
             train_step_summary = {
@@ -772,22 +803,31 @@ class JepaPipelineRunner:
                 "rmse": (train_sq / max(1, train_rows)) ** 0.5,
             }
 
-            assert val_metrics is not None
             current_metric = val_metrics["jepa"]["mae"]
+            if not np.isfinite(current_metric):
+                raise ValueError("Non-finite validation MAE cannot select a checkpoint.")
             if current_metric < best_mae:
                 best_mae = current_metric
                 best_epoch = epoch + 1
                 epochs_without_improvement = 0
-                self.save_checkpoint(best_path, best_epoch, best_mae)
             else:
                 epochs_without_improvement += 1
-            self.save_checkpoint(last_path, epoch + 1, best_mae)
             history.append({
                 "epoch": epoch + 1,
                 "train_step": train_step_summary,
                 "train_eval": train_eval["jepa"],
-                "validation": val_metrics["jepa"] if val_metrics is not None else None,
+                "validation": val_metrics["jepa"],
             })
+            resume_state = {
+                "optimizer": optimizer.state_dict(), "torch_rng": torch.get_rng_state(),
+                "device_type": self.device.type, "pair_ids": pair_ids,
+                "best_epoch": best_epoch, "history": history,
+            }
+            if self.device.type == "cuda":
+                resume_state["cuda_rng"] = torch.cuda.get_rng_state(self.device)
+            self.save_checkpoint(last_path, epoch + 1, best_mae, training=resume_state)
+            if best_epoch == epoch + 1:
+                self.save_checkpoint(best_path, best_epoch, best_mae)
             history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
             # plot 
             if self.plotter is not None:
@@ -800,7 +840,7 @@ class JepaPipelineRunner:
                 stopped_early = True
                 break
 
-        if not has_val or not best_path.exists():
+        if not best_path.exists():
             raise ValueError(
                 "Cannot finalize evaluation without validation labels and a validation-selected best checkpoint."
             )
@@ -815,18 +855,16 @@ class JepaPipelineRunner:
             "best_epoch": best_epoch,
             "stopped_epoch": history[-1]["epoch"] if history else epoch_done,
             "stop_reason": "early_stopping" if stopped_early else "max_epochs",
-            "config": {
-                k: str(v) if isinstance(v, Path) else v
-                for k, v in asdict(cfg).items()
-                if not callable(v)
-            },
+            "config": self._checkpoint_config(),
             "validation": self.evaluate_split("validation"),
         }
         if "test" in self.loaders and self.loaders["test"].include_targets:
             results["test"] = self.evaluate_split("test")
             results["test_pair_id"] = self.loaders["test"].pair_id
 
-        results_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        pending_results = results_path.with_suffix(".tmp")
+        pending_results.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        pending_results.replace(results_path)
         if self.plotter is not None:
             self.plotter.plot_inference_baselines(results)
         print(json.dumps(results, indent=2))
@@ -840,7 +878,14 @@ class JepaPipelineRunner:
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            prep_dir = self.prepare_cache()
+            continuing = resume and (self.output_dir / "last.pt").is_file()
+            if resume and not continuing and (self.output_dir / "best.pt").is_file():
+                raise ValueError("Cannot resume from an older best.pt without training state.")
+            cache = Path(self.config.prepared_dir or self.output_dir / "prepared_cache").expanduser()
+            if resume and (cache / "preparation.json").is_file():
+                prep_dir = cache
+            else:
+                prep_dir = self.prepare_cache()
             prep_file = prep_dir / "preprocessor.json"
             self.preprocessor = FullPreprocessor.load(prep_file)
             self.preprocessor_hash = hashlib.sha256(prep_file.read_bytes()).hexdigest()
@@ -854,13 +899,14 @@ class JepaPipelineRunner:
             total_pretrain_steps = self.config.pretrain_epochs * estimated_batches
             self.model = self.build_model(total_pretrain_steps=total_pretrain_steps)
 
-            pretrain_history = self.pretrain(self.output_dir)
-            (self.output_dir / "pretrain_history.json").write_text(
-                json.dumps(pretrain_history, indent=2), encoding="utf-8"
-            )
-            if self.plotter is not None:
-                self.plotter.plot_pretraining(pretrain_history)
-            return self.finetune_and_evaluate(self.output_dir, resume=resume)
+            if not continuing:
+                pretrain_history = self.pretrain(self.output_dir)
+                (self.output_dir / "pretrain_history.json").write_text(
+                    json.dumps(pretrain_history, indent=2), encoding="utf-8"
+                )
+                if self.plotter is not None:
+                    self.plotter.plot_pretraining(pretrain_history)
+            return self.finetune_and_evaluate(self.output_dir, resume=continuing)
         finally:
             self.close()
 

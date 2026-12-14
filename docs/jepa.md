@@ -71,6 +71,13 @@ Tabular flow records are unordered columns rather than 2D image patches, so 2D v
 
 * **Early stopping & diagnostics (`JepaPlotter`)**: Use early stopping primarily in Phase 2 (especially when unfreezing the encoder) while saving `best.pt` and `last.pt` separately; monitor Phase 1 collapse metrics (`feat_std`, `effective_rank`) rather than aggressively early-stopping pretraining, and never tune or stop on `test`. Plots written to `<output_dir>/plots/` are `phase1_pretraining.png`, `phase2_finetuning.png`, and `phase3_inference_baselines.png`.
 
+On an interrupted run, repeat the original command with `--resume` and the same output directory.
+The runner reuses the completed preparation. If a downstream epoch finished, `last.pt`
+restores its model, optimizer, PyTorch RNG and validation history, including the early-stopping
+counter derived from the best epoch. If training stopped before the first downstream checkpoint,
+the runner replays pretraining from the configured seed. Older weights-only checkpoints can
+still be used for scoring. Continuing training from them requires a new run.
+
 ---
 
 ## 5. Commands to Run the Full Pipeline
