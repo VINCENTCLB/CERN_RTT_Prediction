@@ -34,6 +34,8 @@ uv run --locked python -m MLP.train --config configs/mlp.yaml --seed 42 --device
 
 Preparation writes the source data, preprocessing state, and matched feature
 and target files to `data/full_mlp_16_24/`.
+Prepare the data again if its files were made before pair IDs were added. The
+reader requires matching pair IDs in each feature and target file.
 
 Set the model size, learning rate, loss, batch size, number of epochs, and
 patience in `configs/mlp.yaml`. The supplied config uses MAE loss, a batch

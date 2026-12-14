@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,6 +85,30 @@ class FullMlpTests(unittest.TestCase):
             (dataset / "splits.json").write_text(json.dumps(splits))
             prepared = root / "prepared"
             FullDataPreparation(dataset, prepared).run()
+            preprocessor = FullPreprocessor.load(prepared / "preprocessor.json")
+            second_preparation = root / "second_preparation"
+            FullDataPreparation(dataset, second_preparation).run()
+            mixed = root / "mixed"
+            mixed.mkdir()
+            shutil.copyfile(
+                prepared / "train_features.parquet", mixed / "train_features.parquet"
+            )
+            shutil.copyfile(
+                second_preparation / "train_targets.parquet",
+                mixed / "train_targets.parquet",
+            )
+            feature_ids = pq.read_table(
+                mixed / "train_features.parquet", columns=["row_id"]
+            )
+            target_ids = pq.read_table(
+                mixed / "train_targets.parquet", columns=["row_id"]
+            )
+            self.assertEqual(
+                feature_ids.column("row_id").to_pylist(),
+                target_ids.column("row_id").to_pylist(),
+            )
+            with self.assertRaisesRegex(ValueError, "pair IDs"):
+                LabeledBatches(mixed, "train", 8, preprocessor.category_sizes())
             summary = json.loads((prepared / "preparation.json").read_text())
             self.assertEqual(
                 summary["counts"], {"train": 2, "validation": 1, "test": 1}
@@ -96,7 +121,6 @@ class FullMlpTests(unittest.TestCase):
             )
             self.assertEqual(source["dst_prefix"], ["2001:d00::/24"] * 4)
 
-            preprocessor = FullPreprocessor.load(prepared / "preprocessor.json")
             self.assertEqual(
                 preprocessor.category_columns[:2], ["src_prefix", "dst_prefix"]
             )
@@ -579,13 +603,16 @@ class FullMlpTests(unittest.TestCase):
             self.assertTrue(np.isfinite(test_results["test"]["mlp"]["mae"]))
 
             target_path = prepared / "test_targets.parquet"
+            target_metadata = pq.read_table(target_path).schema.metadata
             wrong_ids = pa.table(
                 {
                     "row_id": pa.array([99], type=pa.int64()),
                     "y": pa.array([3.0], type=pa.float64()),
                 }
             )
-            pq.write_table(wrong_ids, target_path)
+            pq.write_table(
+                wrong_ids.replace_schema_metadata(target_metadata), target_path
+            )
             misaligned = LabeledBatches(
                 prepared, "test", 8, preprocessor.category_sizes()
             )

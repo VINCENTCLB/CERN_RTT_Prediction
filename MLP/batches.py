@@ -19,6 +19,18 @@ class LabeledBatches:
             raise ValueError("Feature and target row groups differ")
         feature_schema = self.features.schema_arrow
         target_schema = self.targets.schema_arrow
+        feature_metadata = feature_schema.metadata or {}
+        target_metadata = target_schema.metadata or {}
+        pair_id = feature_metadata.get(b"pair_id")
+        if not pair_id or pair_id != target_metadata.get(b"pair_id"):
+            raise ValueError(
+                "Feature and target files have different or missing pair IDs; prepare them again"
+            )
+        if (
+            feature_metadata.get(b"split") != split.encode()
+            or target_metadata.get(b"split") != split.encode()
+        ):
+            raise ValueError("Prepared split does not match requested split")
         if (feature_schema.field("row_id").type != pa.int64()
                 or feature_schema.field("x_num").type != pa.list_(pa.float32(), num_features)
                 or feature_schema.field("x_cat").type != pa.list_(pa.int64(), len(category_sizes))
