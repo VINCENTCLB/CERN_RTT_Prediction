@@ -14,6 +14,15 @@ INTEGER_CATEGORY_COLUMNS = (
     "meta.ip_version",
 )
 
+
+def parse_flow_starts(values):
+    """Parse ISO flow timestamps in UTC, including optional fractional seconds."""
+    starts = pd.to_datetime(values, format="ISO8601", utc=True, errors="raise")
+    if starts.isna().any():
+        raise ValueError("Missing flow_start in prepared sample")
+    return starts
+
+
 class FullPreprocessor:
     def __init__(self):
         """Set the feature order and create empty preprocessing state."""

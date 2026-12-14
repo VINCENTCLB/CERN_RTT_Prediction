@@ -60,7 +60,7 @@ The generated directory contains:
 * `preparation.json`: preparation choices and candidate eligibility counts.
 * `train_eligibility_by_site_application.csv` and `validation_eligibility_by_site_application.csv`: candidate eligibility counts by labeled site side, site, application and outcome; null indicators distinguish missing values.
 * `train_ssl_features.parquet`: inputs for self-supervised pretraining.
-* `train_features.parquet`, `validation_features.parquet` and their corresponding `*_targets.parquet`: separate model inputs and supervised labels. Generated `row_id` values align each feature/target pair; they are not original flow IDs.
+* `train_features.parquet`, `validation_features.parquet` and their corresponding `*_targets.parquet` store separate model inputs and supervised labels. The reader checks their split, shared preparation ID and row alignment. Regenerate older prototype caches with `tiny_jepa.prepare` to add these identifiers.
 
 Keep the generated data, preprocessing state, checkpoints and site/application audit results local unless their disclosure has been cleared for the project. Aggregation alone does not establish that the site-level report is suitable for public upload.
 

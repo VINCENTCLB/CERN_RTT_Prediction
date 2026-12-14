@@ -5,10 +5,12 @@ import hashlib
 import json
 from pathlib import Path
 
+import pyarrow.parquet as pq
 import torch
 import yaml
 
 from autoencoder.model import MaskedAutoencoder
+from processing.prepared_files import check_split
 from processing.preprocessor import FullPreprocessor
 from tiny_jepa.run import read_features
 
@@ -41,6 +43,8 @@ def train(data_dir, output_dir, config, seed, device):
         raise ValueError("epochs and batch_size must be positive")
     if config["embed_dim"] % config["num_heads"]:
         raise ValueError("embed_dim must be divisible by num_heads")
+    for split in ("train", "validation"):
+        check_split(split, pq.read_metadata(data_dir / f"{split}_features.parquet"))
     state = data_dir / "preprocessor.json"
     prep = FullPreprocessor.load(state)
     kwargs = {k: config[k] for k in ("embed_dim", "num_heads", "depth", "hidden_width")}

@@ -77,6 +77,7 @@ def run_sweep(config, seeds, rates):
             row = {
                 "seed": seed,
                 "split": "validation",
+                "pair_id": result["validation_pair_id"],
                 "rows": result["rows"]["validation"],
                 "preprocessor_hash": runner.preprocessor_hash,
                 "mae": scores["mae"],

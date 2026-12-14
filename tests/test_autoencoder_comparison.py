@@ -13,6 +13,7 @@ class ComparisonTest(unittest.TestCase):
                 "rows": 10,
                 "split": "validation",
                 "preprocessor_hash": "shared",
+                "pair_id": "validation-pair",
             }
 
         left = [row(1, 2), row(2, 6), row(3, 3)]
@@ -22,6 +23,7 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(result["sample_sd"], 1)
         for bad in (
             right[:2],
+            [dict(r, pair_id=None) for r in right],
             right + right[:1],
             [*right[:2], dict(right[2], split="test")],
         ):

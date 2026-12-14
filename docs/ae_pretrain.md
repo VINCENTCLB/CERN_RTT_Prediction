@@ -11,7 +11,7 @@ uv run --locked python -m unittest discover -s tests -p 'test_autoencoder*.py'
 Use the output of the shared MLP preparation pipeline. The required files are
 `preprocessor.json`, `train_features.parquet` and `validation_features.parquet`.
 The preprocessor supplies the training vocabulary sizes and the feature order.
-The data reader loads only the feature files. The upstream MLP cohort already
+The data reader loads only the feature files and checks their stored split names. Regenerate legacy feature files without split metadata. The upstream MLP cohort already
 selects flows with usable labels, which affects the population studied.
 
 ~~~sh
