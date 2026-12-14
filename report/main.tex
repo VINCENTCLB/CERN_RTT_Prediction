@@ -110,9 +110,25 @@ The masked autoencoder learns from flow features by hiding selected fields and r
 
 \subsection{JEPA-Style Model}
 
-Figure~\ref{fig:jepa-architecture} shows the model architecture. Each flow feature becomes a token. The model uses visible tokens to predict representations of masked tokens.
-\todo{}
+Figure~\ref{fig:jepa-architecture} shows the model architecture. The execution is divided into three stages, trains the model to capture the semantic meaning and relationships of the tokens, then specializes the model to the prediction of $\Delta\mathrm{RTT}$ and finally the inference on unseen flows.
+\begin{itemize}
+  \item \textbf{Pretraining:}  The context encoder processes visible feature tokens, while the predictor estimates representations of masked tokens produced by the target encoder. Backpropagating the loss (hyperparameter) between the predicted and target representations updates the context encoder and the predictor. The target encoder is updated via an exponential moving average (EMA): 
+  $\theta_{\text{target}, t} = \tau \theta_{\text{target}, t-1} + (1 - \tau)\theta_{\text{context}, t}$
+  
 
+  \item \textbf{Finetuning:} It uses the encoder (by default use the target encoder) to extract representations of the feature and predicts $\Delta\mathrm{RTT}$, based on the average of the extracted representations, with a small MLP head. Using the smooth L1 loss between the predicted ($\hat{y}_n$) and true $\Delta\mathrm{RTT}$ ($\mathrm{y_n}$): 
+\[
+l_n = \begin{cases}
+  \dfrac{0.5(\hat{y}_n - y_n)^2}{\beta}, & \text{if } |\hat{y}_n - y_n| < \beta \\[6pt]
+  |\hat{y}_n - y_n| - 0.5\beta, & \text{otherwise}
+\end{cases}
+\]
+  we update the MLP head and the encoder (optionally).
+
+
+  \item \textbf{Inference:} From a valid input flow, we extract the representations of the features using the encoder and predict $\Delta\mathrm{RTT}$ with the MLP head.
+\end{itemize}
+During the pretraining and finetuning, we use the same training and validation splits to monitor representation collapse metrics, latent prediction loss and detect overfitting. For the inference, we use the test split to evaluate the performance of the model.
 \begin{figure*}[t]
     \centering
     \resizebox{\textwidth}{!}{\input{figures/t_jepa_architecture.tex}}
@@ -131,8 +147,11 @@ Let $y_i$ be the observed $\Delta\mathrm{RTT}$ for flow $i$, and let $\hat{y}_i$
 \mathrm{RMSE}
 = \sqrt{\frac{1}{N}\sum_{i=1}^{N}(\hat{y}_i-y_i)^2}.
 \]
-Lower values indicate better predictions. RMSE gives more weight to large errors than MAE. We use validation MAE to select the MLP settings and report both metrics on the test split. \todo{application to masked autoencoder and T-JEPA}
+Lower values indicate better predictions. RMSE gives more weight to large errors than MAE.
 
+For both the MLP and the JEPA-style model (during finetuning), we use validation MAE to select the best settings and report both metrics on the test split (inference).
+
+For the masked autoencoder, we use the reconstruction loss on the validation split to select the best settings. \todo{Kora, please confirm how you evaluate the masked autoencoder.}
 \subsection{MLP Hyperparameter Tuning}
 
 We tuned the MLP with Optuna over 12 trials, selecting hyperparameters by validation mean absolute error (MAE). We selected the trial with the lowest validation MAE, evaluated its best checkpoint once on the held-out test set, and give the search space and training settings in Appendix~\ref{app:mlp-tuning}.
