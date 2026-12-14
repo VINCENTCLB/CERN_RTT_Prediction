@@ -30,8 +30,12 @@ def benchmark(data, output, train_rows, validation_rows, device):
         writer.writerow(
             ["model", "batch_size", "seconds", "peak_gpu_mib", "validation_mae"]
         )
-        for model, baseline in [("AE", ae["batch_size"]), ("T-JEPA", 256)]:
-            for size in (baseline, 512, 1024, 2048):
+        # Keep the original comparison reproducible as production defaults change.
+        for model, sizes in [
+            ("AE", (128, 512, 1024, 2048)),
+            ("T-JEPA", (256, 512, 1024, 2048)),
+        ]:
+            for size in sizes:
                 run = output / f"{model}-{size}"
                 print(f"Benchmark {model} batch size {size}", flush=True)
                 if device == "cuda":
