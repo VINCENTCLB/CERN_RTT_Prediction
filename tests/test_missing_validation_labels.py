@@ -1,4 +1,4 @@
-"""Verify final evaluation stops when validation labels are missing."""
+"""Verify final evaluation requires a nonempty, labeled validation split."""
 
 from __future__ import annotations
 
@@ -19,12 +19,13 @@ from processing.preprocessor import FullPreprocessor
 from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
 
 
-def _write_prepared_cache_without_val_targets(
+def _write_prepared_cache(
     cache_dir: Path,
     *,
-    include_test_targets: bool = True,
+    validation_rows: int,
+    include_validation_targets: bool,
 ) -> None:
-    """Create train, validation, and test feature files, omitting validation_targets.parquet."""
+    """Create train and test data plus the requested validation split."""
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     base_prep = FullPreprocessor()
@@ -53,7 +54,7 @@ def _write_prepared_cache_without_val_targets(
 
     rng = np.random.default_rng(123)
     counts = {}
-    for split, n_rows in (("train", 8), ("validation", 4), ("test", 4)):
+    for split, n_rows in (("train", 8), ("validation", validation_rows), ("test", 4)):
         counts[split] = n_rows
         row_ids = pa.array(np.arange(n_rows, dtype=np.int64))
         x_num = rng.normal(size=(n_rows, num_features)).astype(np.float32)
@@ -72,8 +73,7 @@ def _write_prepared_cache_without_val_targets(
                 })
             )
 
-        write_targets = split == "train" or (split == "test" and include_test_targets)
-        if write_targets:
+        if split != "validation" or include_validation_targets:
             y = rng.normal(loc=10.0, scale=5.0, size=(n_rows,)).astype(np.float64)
             with pq.ParquetWriter(cache_dir / f"{split}_targets.parquet", tgt_schema) as tw:
                 tw.write_table(pa.table({"row_id": row_ids, "y": pa.array(y, type=pa.float64())}))
@@ -88,10 +88,23 @@ def _write_prepared_cache_without_val_targets(
     )
 
 
-def test_missing_validation_labels_stops_best_selection_and_test_eval(tmp_path: Path) -> None:
-    prep_dir = tmp_path / "prepared_no_val_targets"
+@pytest.mark.parametrize(
+    ("validation_rows", "include_validation_targets"),
+    [
+        pytest.param(4, False, id="missing-target-file"),
+        pytest.param(0, True, id="empty-split"),
+    ],
+)
+def test_unusable_validation_stops_best_selection_and_test_eval(
+    tmp_path: Path, validation_rows: int, include_validation_targets: bool
+) -> None:
+    prep_dir = tmp_path / "prepared"
     out_dir = tmp_path / "run_output"
-    _write_prepared_cache_without_val_targets(prep_dir, include_test_targets=True)
+    _write_prepared_cache(
+        prep_dir,
+        validation_rows=validation_rows,
+        include_validation_targets=include_validation_targets,
+    )
 
     cfg = JepaExperimentConfig(
         output_dir=out_dir,
