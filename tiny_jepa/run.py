@@ -31,31 +31,41 @@ def feature_batch(batch, num_features, cardinalities):
             or not pa.types.is_fixed_size_list(cat_type) or cat_type.list_size != len(cardinalities)
             or cat_type.value_type != pa.int64()):
         raise ValueError('Feature file types do not match the preprocessing schema')
-    data = batch.to_pydict()
-    if any(value is None for value in data['row_id']):
+    row_ids = batch.column('row_id')
+    if row_ids.null_count:
         raise ValueError('Missing row_id')
-    try:
-        numbers = np.asarray(data['x_num'], dtype=np.float32)
-        categories = np.asarray(data['x_cat'], dtype=np.int64)
-    except (TypeError, ValueError) as exc:
-        raise ValueError('Feature arrays must contain only numeric values') from exc
-    n = batch.num_rows
-    if numbers.shape != (n, num_features) or categories.shape != (n, len(cardinalities)):
-        raise ValueError('Feature array lengths do not match preprocessing metadata')
+
+    def matrix(name):
+        column = batch.column(name)
+        values = column.flatten()
+        if column.null_count or values.null_count:
+            raise ValueError('Feature arrays must contain only numeric values')
+        return values.to_numpy(zero_copy_only=False, writable=True).reshape(
+            batch.num_rows, column.type.list_size
+        )
+
+    numbers, categories = matrix('x_num'), matrix('x_cat')
     if not np.isfinite(numbers).all():
         raise ValueError('Non-finite numerical feature')
     for i, cardinality in enumerate(cardinalities):
         if np.any(categories[:, i] < 0) or np.any(categories[:, i] >= cardinality):
             raise ValueError('Categorical ID is outside the training vocabulary')
-    return data['row_id'], torch.from_numpy(numbers), torch.from_numpy(categories)
+    return row_ids.to_numpy(), torch.from_numpy(numbers), torch.from_numpy(categories)
 
 
 def read_features(path, batch_size, num_features, cardinalities):
+    if batch_size <= 0:
+        raise ValueError("Expected a positive batch size")
     split = Path(path).name.removesuffix('_features.parquet')
     with pq.ParquetFile(path) as features:
         check_split(split, features.metadata)
-        for batch in features.iter_batches(batch_size=batch_size):
-            yield feature_batch(batch, num_features, cardinalities)
+        # Amortize decoding and validation without changing optimizer batch boundaries.
+        block_size = batch_size * max(1, 65536 // batch_size)
+        for batch in features.iter_batches(batch_size=block_size):
+            ids, numbers, categories = feature_batch(batch, num_features, cardinalities)
+            for start in range(0, batch.num_rows, batch_size):
+                rows = slice(start, start + batch_size)
+                yield ids[rows], numbers[rows], categories[rows]
 
 
 def read_labeled(feature_path, target_path, batch_size, num_features, cardinalities):
@@ -73,7 +83,7 @@ def read_labeled(feature_path, target_path, batch_size, num_features, cardinalit
                 raise ValueError('Target row_id must be int64 and y must be float64')
             row_ids, x_num, x_cat = feature_batch(feature, num_features, cardinalities)
             label = target.to_pydict()
-            if row_ids != label['row_id']:
+            if not np.array_equal(row_ids, label['row_id']):
                 raise ValueError('Feature and target row_id values do not align')
             try:
                 y = np.asarray(label['y'], dtype=np.float64)

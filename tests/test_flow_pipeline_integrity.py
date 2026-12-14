@@ -14,7 +14,7 @@ from MLP.experiments.sample import load_split
 from MLP.prepare import FullDataPreparation
 from processing.preprocessor import FullPreprocessor
 from T_JEPA.JEPA import JEPA
-from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
+from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner, default_disjoint_mask_sampler
 from test_full_mlp import flow
 from tiny_jepa import prepare as tiny_prepare, run as tiny_run
 
@@ -78,6 +78,148 @@ def train_autoencoder(cache, directory, seed=42):
     config = dict(epochs=1, batch_size=8, embed_dim=8, num_heads=2, depth=1,
                   hidden_width=8, mask_ratio=0.3, lr=0.001, weight_decay=0)
     return pretrain.train(cache, directory, config, seed, "cpu")
+
+
+def test_batched_masks_are_disjoint_sorted_and_reproducible():
+    sampler = default_disjoint_mask_sampler(8, 5)
+    torch.manual_seed(42)
+    context, target = sampler(128, 15, "cpu")
+    torch.manual_seed(42)
+    again = sampler(128, 15, "cpu")
+    assert torch.equal(context, again[0]) and torch.equal(target, again[1])
+    assert context.shape == (128, 8) and target.shape == (128, 5)
+    assert len(context.unique(dim=0)) > 1
+    for indices in (context, target):
+        assert (indices[:, 1:] > indices[:, :-1]).all()
+    assert not (context[:, :, None] == target[:, None, :]).any()
+
+
+def test_frozen_cache_preserves_batches_and_scores(cache, tmp_path):
+    for kind in ("features", "targets"):
+        path = cache / f"train_{kind}.parquet"
+        pq.write_table(pq.read_table(path), path, row_group_size=3)
+    ckpt = train_autoencoder(cache, tmp_path / "encoder")
+    settings = dict(
+        epochs=3, batch_size=2, hidden_width=8, patience=3, lr=0.001, weight_decay=0
+    )
+
+    def run(cached):
+        scores = probe.train(
+            cache,
+            ckpt,
+            tmp_path / f"ae-{cached}",
+            settings,
+            42,
+            "cpu",
+            cache_embeddings=cached,
+        )
+        runner = jepa(
+            tmp_path / f"jepa-{cached}", cache, batch_size=2, cache_embeddings=cached
+        )
+        results = runner.run()
+        return [e["mae"] for e in scores["history"]] + [
+            results[split]["jepa"]["mae"] for split in ("validation", "test")
+        ]
+
+    assert run(True) == pytest.approx(run(False), abs=1e-5)
+
+
+def test_live_encoder_bypasses_cache_and_diagnostics_are_bounded(
+    cache, tmp_path, monkeypatch
+):
+    from T_JEPA import run_JEPA
+
+    monkeypatch.setattr(
+        run_JEPA, "FrozenBatches", lambda *args: pytest.fail("Cached trainable encoder")
+    )
+    calls = []
+    original = JEPA.compute_collapse_metrics
+
+    def measure(latents):
+        calls.append(len(latents))
+        return original(latents)
+
+    monkeypatch.setattr(JEPA, "compute_collapse_metrics", staticmethod(measure))
+    jepa(
+        tmp_path / "live",
+        cache,
+        batch_size=2,
+        log_collapse_every=1,
+        cache_embeddings=True,
+        freeze_encoder=False,
+        finetune_epochs=1,
+    ).run()
+    assert calls == [2, 1]  # Last training and last validation batches.
+
+
+@pytest.mark.parametrize("model", ["ae", "jepa"])
+def test_pretrain_resume_matches_uninterrupted(model, cache, tmp_path, monkeypatch):
+    from T_JEPA import run_JEPA
+
+    def run(folder, resume=False, seed=42):
+        if model == "jepa":
+            jepa(folder, cache, seed=seed, pretrain_epochs=2, batch_size=3).run(
+                resume=resume
+            )
+            return
+        cfg = dict(
+            epochs=2,
+            batch_size=3,
+            embed_dim=8,
+            num_heads=2,
+            depth=1,
+            hidden_width=8,
+            mask_ratio=0.3,
+            lr=0.001,
+            weight_decay=0,
+        )
+        pretrain.train(cache, folder, cfg, seed, "cpu", resume=resume)
+
+    full, interrupted = tmp_path / "full", tmp_path / "interrupted"
+    run(full)
+    module = pretrain if model == "ae" else run_JEPA
+    save = module.save_pretraining
+
+    def power_loss(*args):
+        save(*args)
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "save_pretraining", power_loss)
+        with pytest.raises(InterruptedError):
+            run(interrupted)
+    with pytest.raises(ValueError, match="settings"):
+        run(interrupted, resume=True, seed=43)
+    run(interrupted, resume=True)
+    for name in ("last.pt", "best.pt"):
+        original = torch.load(full / name, weights_only=True)
+        resumed = torch.load(interrupted / name, weights_only=True)
+        torch.testing.assert_close(original["model"], resumed["model"], rtol=0, atol=0)
+
+
+def test_feature_blocks_preserve_order_tail_and_null_checks(cache):
+    path = cache / "train_features.parquet"
+    table = pq.read_table(path)
+    prep = FullPreprocessor.load(cache / "preprocessor.json")
+
+    def read():
+        return list(
+            tiny_run.read_features(
+                path, 3, len(prep.numeric_columns), prep.category_sizes()
+            )
+        )
+
+    pq.write_table(table, path, row_group_size=2)
+    batches = read()
+    assert [len(x) for _, x, _ in batches] == [3, 3, 2]
+    assert [i for ids, _, _ in batches for i in ids] == table["row_id"].to_pylist()
+    assert torch.cat([x for _, x, _ in batches]).tolist() == table["x_num"].to_pylist()
+    assert torch.cat([x for _, _, x in batches]).tolist() == table["x_cat"].to_pylist()
+    rows = table.to_pylist()
+    rows[-1]["x_cat"][0] = None
+    pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), path)
+    with pytest.raises(ValueError, match="numeric values"):
+        read()
 
 
 def test_held_out_changes_leave_training_unchanged(raw, cache, tmp_path):

@@ -28,4 +28,6 @@ The training loop writes `history.json` and keeps `best.pt` by minimum validatio
 reconstruction loss, with fixed validation masks across epochs. The checkpoint
 includes the model dimensions, seed and a SHA-256 fingerprint of the fitted state.
 Use a fresh output directory per run. Select `--device cuda` on a compatible GPU
-worker. Keep generated outputs under the ignored `data/` folder.
+worker. To continue an interrupted run from `last.pt`, repeat the command with
+`--resume` and the same settings and prepared files. Only completed epochs
+are restored. Keep generated outputs under the ignored `data/` folder.

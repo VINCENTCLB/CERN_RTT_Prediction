@@ -16,11 +16,17 @@ import torch
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
-from architecture.model import *
+from architecture.model import (
+    ftransformer_base,
+    ftransformer_large,
+    ftransformer_small,
+    ftransformer_tiny,
+    netflow_predictor,
+)
 from MLP.prepare import FullDataPreparation
 from MLP.prepare_sample import prepare_sample
-from processing.feature_builder import FeatureBuilder
 from processing.preprocessor import FullPreprocessor, parse_flow_starts
+from processing.training import FrozenBatches, progress, restore_pretraining, save_pretraining
 from T_JEPA.batch_JEPA import LabeledBatches, new_pair_metadata
 from T_JEPA.JEPA import JEPA
 from T_JEPA.plotting import JepaPlotter
@@ -44,12 +50,10 @@ def default_disjoint_mask_sampler(
             raise ValueError(
                 f"Invalid mask counts num_ctx={num_ctx}, num_tgt={num_tgt} for num_tokens={num_tokens}"
             )
-        ctx_masks = torch.zeros((batch_size, num_ctx), dtype=torch.long, device=device)
-        tgt_masks = torch.zeros((batch_size, num_tgt), dtype=torch.long, device=device)
-        for idx in range(batch_size):
-            perm = torch.randperm(num_tokens, device=device)
-            ctx_masks[idx] = torch.sort(perm[:num_ctx]).values
-            tgt_masks[idx] = torch.sort(perm[num_ctx : num_ctx + num_tgt]).values
+        # Independent random permutations, with no Python loop over flows.
+        perm = torch.rand(batch_size, num_tokens, device=device).argsort(dim=1)
+        ctx_masks = perm[:, :num_ctx].sort(dim=1).values
+        tgt_masks = perm[:, num_ctx:num_ctx + num_tgt].sort(dim=1).values
         return ctx_masks, tgt_masks
 
     return _sample
@@ -105,6 +109,7 @@ class JepaExperimentConfig:
     finetune_weight_decay: float = 0.0
     freeze_encoder: bool = True
     use_target_encoder: bool = True
+    cache_embeddings: bool = False
 
     # Optional custom callables for advanced experimentation
     encoder_builder: Callable[[list[int], int], torch.nn.Module] | None = field(
@@ -130,6 +135,7 @@ class JepaPipelineRunner:
         self.preprocessor_hash: str | None = None
         self.model: JEPA | None = None
         self.loaders: dict[str, LabeledBatches] = {}
+        self.frozen: dict[str, FrozenBatches] = {}
         self.plotter = JepaPlotter(self.output_dir / "plots") if config.save_plots else None
 
     @staticmethod
@@ -331,6 +337,7 @@ class JepaPipelineRunner:
         for loader in self.loaders.values():
             loader.close()
         self.loaders.clear()
+        self.frozen.clear()
 
     def build_model(self, total_pretrain_steps: int) -> JEPA:
         """Instantiate context encoder, predictor, and JEPA wrapper from config."""
@@ -446,6 +453,7 @@ class JepaPipelineRunner:
                     last_path,
                     best_path,
                     self.output_dir / "pretrain_history.json",
+                    self.output_dir / "pretrain_last.pt",
                     self.output_dir / "history.json",
                 )
                 if p.exists()
@@ -470,10 +478,24 @@ class JepaPipelineRunner:
             weight_decay=cfg.pretrain_weight_decay,
         )
 
-        metrics_history: list[dict] = []
-        global_step = 0
-
-        for epoch in range(cfg.pretrain_epochs):
+        last = log_dir / "pretrain_last.pt"
+        settings = {
+            "config": self._checkpoint_config(), "device": self.device.type,
+            "preprocessor_hash": self.preprocessor_hash,
+            "pair_ids": [
+                (self.loaders[s].features.metadata.metadata or {}).get(b"pair_id")
+                for s in ("train", "validation") if s in self.loaders
+            ],
+        }
+        metrics_history = (
+            restore_pretraining(last, self.model, optimizer, settings) if last.is_file() else []
+        )
+        steps = train_loader.batch_count(cfg.batch_size)
+        global_step = len(metrics_history) * steps
+        # Only the last sampled diagnostic was ever kept in the epoch summary.
+        interval = cfg.log_collapse_every
+        diagnostic_step = steps - steps % interval if interval > 0 else 0
+        for epoch in range(len(metrics_history), cfg.pretrain_epochs):
             self.model.context_encoder.train()
             self.model.predictor.train()
             batch_csv = log_dir / f"pretrain_batches_epoch_{epoch + 1}.csv"
@@ -486,8 +508,9 @@ class JepaPipelineRunner:
                 writer = csv.writer(handle)
                 writer.writerow(["epoch", "step", "rows", "loss", "ema_tau"])
 
+                batches = train_loader.batches(cfg.batch_size, shuffle=True, seed=cfg.seed + epoch)
                 for step, (x_num, x_cat, _) in enumerate(
-                    train_loader.batches(cfg.batch_size, shuffle=True, seed=cfg.seed + epoch),
+                    progress(batches, train_loader.count, f"T-JEPA pretraining epoch {epoch + 1}"),
                     start=1,
                 ):
                     x_cont_t = x_num.to(self.device)
@@ -503,7 +526,7 @@ class JepaPipelineRunner:
                         ctx_masks=ctx_masks,
                         tgt_masks=tgt_masks,
                         step=global_step,
-                        log_collapse=(cfg.log_collapse_every > 0 and step % cfg.log_collapse_every == 0),
+                        log_collapse=(step == diagnostic_step),
                     )
                     loss_tensor = out["loss"]
                     if not torch.isfinite(loss_tensor):
@@ -530,8 +553,9 @@ class JepaPipelineRunner:
                 self.model.target_encoder.eval()
                 v_loss_sum, v_rows = 0.0, 0
                 with torch.no_grad():
-                    for vx_num, vx_cat, _ in self.loaders["validation"].batches(
-                        cfg.batch_size, shuffle=False
+                    validation = self.loaders["validation"]
+                    for vx_num, vx_cat, _ in progress(
+                        validation.batches(cfg.batch_size), validation.count, "T-JEPA validation"
                     ):
                         vx_cont_t = vx_num.to(self.device)
                         vx_cat_t = vx_cat.to(self.device).long()
@@ -542,7 +566,7 @@ class JepaPipelineRunner:
                             ctx_masks=v_ctx,
                             tgt_masks=v_tgt,
                             step=global_step,
-                            log_collapse=True,
+                            log_collapse=(v_rows + len(vx_num) == validation.count),
                         )
                         v_loss_sum += float(v_out["loss"].item()) * vx_cont_t.size(0)
                         v_rows += vx_cont_t.size(0)
@@ -557,6 +581,7 @@ class JepaPipelineRunner:
                 "val_collapse": val_collapse,
             }
             metrics_history.append(record)
+            save_pretraining(last, self.model, optimizer, metrics_history, settings)
             print(
                 f"[Pretrain] epoch={epoch + 1}/{cfg.pretrain_epochs} "
                 f"loss={record['loss']:.4f} collapse={last_collapse}"
@@ -564,6 +589,7 @@ class JepaPipelineRunner:
 
         return metrics_history
 
+    @torch.no_grad()
     def evaluate_split(
         self,
         split: str,
@@ -586,24 +612,24 @@ class JepaPipelineRunner:
         count = 0
         center = getattr(self.preprocessor, "target_center", 0.0)
 
-        for batch_idx, (x_num, x_cat, labels) in enumerate(
-            loader.batches(self.config.batch_size, shuffle=max_batches is not None, seed=self.config.seed),
-            start=1,
-        ):
+        self.model.eval()
+        source = self.frozen.get(split, loader)
+        batches = source.batches(self.config.batch_size, shuffle=max_batches is not None, seed=self.config.seed)
+        if max_batches is None:
+            batches = progress(batches, source.count, f"T-JEPA scoring {split}")
+        for batch_idx, (x_num, x_cat, labels) in enumerate(batches, start=1):
             if labels is None:
                 continue
             raw_labels = np.asarray(labels, dtype=np.float64)
-            scaled_preds = (
-                self.model.predict_delta_rtt(
+            if x_cat is None:
+                predictions = self.model.rtt_head(x_num.to(self.device)).squeeze(-1)
+            else:
+                predictions = self.model.predict_delta_rtt(
                     x_cat=x_cat.to(self.device).long(),
                     x_cont=x_num.to(self.device),
                     use_target_encoder=self.config.use_target_encoder,
                 )
-                .detach()
-                .cpu()
-                .numpy()
-            )
-            jepa_preds = self._unscale_predictions(scaled_preds)
+            jepa_preds = self._unscale_predictions(predictions.cpu().numpy())
             preds_by_model = {
                 "jepa": jepa_preds,
                 "zero_change": np.zeros_like(raw_labels),
@@ -711,7 +737,7 @@ class JepaPipelineRunner:
             # Prepared files and the resolved device type were checked above.
             runtime_settings = {
                 "output_dir", "dataset_dir", "prepared_dir", "device",
-                "save_plots", "include_test", "finetune_epochs",
+                "save_plots", "include_test", "finetune_epochs", "cache_embeddings",
             }
             for key, value in self._checkpoint_config().items():
                 if key not in runtime_settings and value != checkpoint["config"].get(key):
@@ -735,6 +761,18 @@ class JepaPipelineRunner:
 
         epochs_without_improvement = epoch_done - (best_epoch or 0)
         stopped_early = bool(cfg.patience and epochs_without_improvement >= cfg.patience)
+        if cfg.cache_embeddings and cfg.freeze_encoder and not stopped_early and epoch_done < cfg.finetune_epochs:
+            self.model.eval()
+
+            def encode(numbers, categories):
+                return self.model.encode_flow(
+                    categories.to(self.device), numbers.to(self.device),
+                    use_target_encoder=cfg.use_target_encoder, freeze_encoder=True,
+                )
+
+            for split in ("train", "validation"):
+                self.frozen[split] = FrozenBatches(self.loaders[split], encode, split)
+            training = self.frozen["train"]
         for epoch in range(epoch_done, cfg.finetune_epochs):
             if stopped_early:
                 break
@@ -747,10 +785,9 @@ class JepaPipelineRunner:
                 writer = csv.writer(handle)
                 writer.writerow(["epoch", "phase", "batch", "rows", "mae", "rmse"])
 
+                batches = training.batches(cfg.batch_size, shuffle=True, seed=cfg.seed + 1000 + epoch)
                 for batch_idx, (x_num, x_cat, labels) in enumerate(
-                    self.loaders["train"].batches(
-                        cfg.batch_size, shuffle=True, seed=cfg.seed + 1000 + epoch
-                    ),
+                    progress(batches, training.count, f"T-JEPA supervised epoch {epoch + 1}"),
                     start=1,
                 ):
                     if labels is None:
@@ -761,13 +798,16 @@ class JepaPipelineRunner:
                     ).to(self.device)
 
                     optimizer.zero_grad()
-                    ft_out = self.model.finetune_step(
-                        x_cat=x_cat.to(self.device).long(),
-                        x_cont=x_num.to(self.device),
-                        target_delta_rtt=scaled_targets,
-                        use_target_encoder=cfg.use_target_encoder,
-                        freeze_encoder=cfg.freeze_encoder,
-                    )
+                    if x_cat is None:
+                        ft_out = self.model.probe_step(x_num.to(self.device), scaled_targets)
+                    else:
+                        ft_out = self.model.finetune_step(
+                            x_cat=x_cat.to(self.device).long(),
+                            x_cont=x_num.to(self.device),
+                            target_delta_rtt=scaled_targets,
+                            use_target_encoder=cfg.use_target_encoder,
+                            freeze_encoder=cfg.freeze_encoder,
+                        )
                     loss_tensor = ft_out["loss"]
                     if not torch.isfinite(loss_tensor):
                         raise RuntimeError("Non-finite fine-tuning loss encountered")
@@ -891,11 +931,7 @@ class JepaPipelineRunner:
             self.preprocessor_hash = hashlib.sha256(prep_file.read_bytes()).hexdigest()
             self._open_loaders(prep_dir)
 
-            estimated_batches = max(
-                1,
-                (self.loaders["train"].count + self.config.batch_size - 1)
-                // self.config.batch_size,
-            )
+            estimated_batches = max(1, self.loaders["train"].batch_count(self.config.batch_size))
             total_pretrain_steps = self.config.pretrain_epochs * estimated_batches
             self.model = self.build_model(total_pretrain_steps=total_pretrain_steps)
 
@@ -948,6 +984,7 @@ def parse_args() -> JepaExperimentConfig:
     parser.add_argument("--encoder-lr", type=float, default=1e-4)
     parser.add_argument("--finetune-weight-decay", type=float, default=0.0)
     parser.add_argument("--unfreeze-encoder", action="store_true")
+    parser.add_argument("--cache-embeddings", action="store_true", help="Cache frozen train and validation encodings in RAM")
     parser.add_argument("--use-context-encoder", action="store_true")
     parser.add_argument("--resume", action="store_true")
 
@@ -984,6 +1021,7 @@ def parse_args() -> JepaExperimentConfig:
         encoder_lr=args.encoder_lr,
         finetune_weight_decay=args.finetune_weight_decay,
         freeze_encoder=not args.unfreeze_encoder,
+        cache_embeddings=args.cache_embeddings,
         use_target_encoder=not args.use_context_encoder,
     )
     cfg._resume = args.resume  # type: ignore[attr-defined]

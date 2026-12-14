@@ -49,6 +49,14 @@ class LabeledBatches:
         if self.targets is not None:
             self.targets.close()
 
+    def batch_count(self, batch_size):
+        """The last batch of each row group may be short."""
+        meta = self.features.metadata
+        return sum(
+            (meta.row_group(i).num_rows + batch_size - 1) // batch_size
+            for i in range(meta.num_row_groups)
+        )
+
     def batches(self, batch_size, shuffle=False, seed=42):
         """Read matched rows in batches and shuffle them when requested."""
         groups = np.arange(self.features.num_row_groups)

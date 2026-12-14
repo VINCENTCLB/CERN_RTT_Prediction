@@ -75,7 +75,8 @@ On an interrupted run, repeat the original command with `--resume` and the same 
 The runner reuses the completed preparation. If a downstream epoch finished, `last.pt`
 restores its model, optimizer, PyTorch RNG and validation history, including the early-stopping
 counter derived from the best epoch. If training stopped before the first downstream checkpoint,
-the runner replays pretraining from the configured seed. Older weights-only checkpoints can
+the runner restores the last complete epoch from `pretrain_last.pt` or starts
+from the configured seed if no pretraining epoch finished. Older weights-only checkpoints can
 still be used for scoring. Continuing training from them requires a new run.
 
 ---
