@@ -40,8 +40,6 @@ def prepare_sample(dataset_dir, output_dir, train_rows, validation_rows, thresho
                     )
                     SELECT flow_id, flow_start, start_rtt, delta_rtt,
                            "meta.src_ip", "meta.dst_ip", "meta.src_port", "meta.dst_port",
-                           "meta.cric.src.name", "meta.cric.dst.name",
-                           "meta.cric.src.asn", "meta.cric.dst.asn",
                            "meta.application", "meta.experiment_name",
                            "meta.activity_id", "meta.ip_version", "meta.syslog.hostname"
                     FROM candidates
