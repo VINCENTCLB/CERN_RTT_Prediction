@@ -2,8 +2,8 @@ import math
 from functools import partial
 import numpy as np
 
-import torch  
-import torch.nn as nn 
+import torch
+import torch.nn as nn
 
 def drop_path(x, drop_prob: float = 0., training: bool = False):
     if drop_prob == 0. or not training:
@@ -44,7 +44,7 @@ def _no_grad_trunc_normal_(tensor, mean, std, a, b):
         # Clamp to ensure it's in the proper range
         tensor.clamp_(min=a, max=b)
         return tensor
-    
+
 def trunc_normal_(tensor, mean=0., std=1., a=-2., b=2.):
     # type: (nn.Tensor, float, float, float, float) -> nn.Tensor
     return _no_grad_trunc_normal_(tensor, mean, std, a, b)
@@ -81,16 +81,17 @@ class DropPath(nn.Module):
         return drop_path(x, self.drop_prob, self.training)
 
 
-"""Simple neural network with one hidden layer and GELU activation
+
+class MLP(nn.Module):
+    """Simple neural network with one hidden layer and GELU activation
     input -> Linear -> GELU -> Dropout -> Linear -> Dropout -> output
-parameters:
+    parameters:
     in_features (int): Number of input features
     hidden_features (int, optional): Number of hidden features. Defaults to None.
     out_features (int, optional): Number of output features. Defaults to None.
     act_layer (nn.Module, optional): Activation layer. Defaults to nn.GELU.
     drop (float, optional): Dropout rate. Defaults to 0.
-"""
-class MLP(nn.Module):
+    """
 
     def __init__(self, in_features, hidden_features=None, out_features=None, act_layer=nn.GELU, drop=0.):
         super().__init__()
@@ -108,12 +109,14 @@ class MLP(nn.Module):
         x = self.fc2(x)
         x = self.drop(x)
         return x
-    
-"""Attention mechanism with multi-head attention with non varying input and output dimensions. 
-It computes the attention scores and applies them to the value vectors to produce the output.
 
 
-parameters:
+class Attention(nn.Module):
+    """Attention mechanism with multi-head attention with non varying input and output dimensions.
+    It computes the attention scores and applies them to the value vectors to produce the output.
+
+
+    parameters:
     dim (int): Number of input and output features (across all heads).
     dim = num_heads * head_dim
     num_heads (int, optional): Number of attention heads. Defaults to 8.
@@ -121,8 +124,7 @@ parameters:
     qk_scale (float, optional): Override default qk scale of head_dim ** -0.5 if set. Defaults to None.
     attn_drop (float, optional): Dropout rate for attention weights. Defaults to 0.
     proj_drop (float, optional): Dropout rate for output projection. Defaults to 0.
-"""
-class Attention(nn.Module):
+    """
     def __init__(self, dim, num_heads=8, qkv_bias=False, qk_scale=None, attn_drop=0., proj_drop=0.):
         super().__init__()
         self.num_heads = num_heads
@@ -187,8 +189,13 @@ class FlowFeatureEmbed(nn.Module):
         embed_dim (int): Dimension of the embedding space.
     """
 
-    def __init__(self, cat_cardinalities: list[int], num_continuous: int, embed_dim: int = 768):
+    def __init__(self, cat_cardinalities: list[int], num_continuous: int, embed_dim: int = 768, seed: int | None = None):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
+
         self.cat_cardinalities = list(cat_cardinalities)
         self.num_continuous = num_continuous
         self.num_tokens = len(self.cat_cardinalities) + self.num_continuous
@@ -212,17 +219,17 @@ class FlowFeatureEmbed(nn.Module):
         # x_cat: (B, num_cat) int64/int32 | x_cont: (B, num_cont) float32
         tokens = [emb(x_cat[:, i]) for i, emb in enumerate(self.cat_embeds)] # = (B, num_cat, embed_dim)
         for j, proj in enumerate(self.cont_projs):
-            val = x_cont[:, j : j + 1]  
+            val = x_cont[:, j : j + 1]
             tokens.append(proj(val)) # append an new embedding of a continuous feature = (B, 1, embed_dim)
 
         x = torch.stack(tokens, dim=1)  # (B, num_tokens, embed_dim)
         #add column identity to each token to provide a unique representation for each feature
         return x + self.col_identity
-    
-    
-    
+
+
+
 class NetFlowTPredictor(nn.Module):
-    """ Network Flow Transformer-based Predictor module. It takes as input a sequence of tokens representing 
+    """ Network Flow Transformer-based Predictor module. It takes as input a sequence of tokens representing
     the flow features (in the latent space) and masks
     parameters:
         num_patches (int): Number of tokens in the input sequence (number of flow features).
@@ -237,7 +244,7 @@ class NetFlowTPredictor(nn.Module):
         init_std (float, optional): Standard deviation for initializing the weights of the predictor layers. Defaults to 0.02.
     """
     def __init__(
-        self, 
+        self,
         num_tokens,
         embed_dim=768,
         predictor_embed_dim=384,
@@ -251,15 +258,20 @@ class NetFlowTPredictor(nn.Module):
         drop_path_rate=0.0,
         norm_layer=nn.LayerNorm,
         init_std=0.02,
+        seed: int | None = None,
         **kwargs
     ):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
         self.predictor_embed = nn.Linear(embed_dim, predictor_embed_dim, bias=True)
         dpr = [x.item() for x in torch.linspace(0, drop_path_rate, depth)]  # stochastic depth decay rule
-        
-        self.mask_token = nn.Parameter(torch.zeros(1, 1, predictor_embed_dim))    
+
+        self.mask_token = nn.Parameter(torch.zeros(1, 1, predictor_embed_dim))
         self.predictor_pos_embed = nn.Parameter(torch.zeros(1, num_tokens, predictor_embed_dim))
-        
+
         self.predictor_blocks = nn.ModuleList([
             Block(
                 dim=predictor_embed_dim, num_heads=num_heads, mlp_ratio=mlp_ratio, qkv_bias=qkv_bias, qk_scale=qk_scale,
@@ -293,7 +305,7 @@ class NetFlowTPredictor(nn.Module):
         elif isinstance(m, nn.Embedding):
             # TODO: check if we are not overwriting missing conventional initialization for embedding layers
             trunc_normal_(m.weight, std=self.init_std)
-            
+
 
     def forward(self, x, masks_x, masks):
         assert (masks is not None) and (masks_x is not None), 'Cannot run predictor without mask indices'
@@ -337,12 +349,12 @@ class NetFlowTPredictor(nn.Module):
         x = self.predictor_proj(x)
 
         return x
-    
-    
+
+
 class FlowVisionTransformer(nn.Module):
     """Token-based Transformer encoder over network flow feature columns.
     Used for both the trainable context encoder and the EMA target encoder.
-    
+
     """
 
     def __init__(
@@ -360,9 +372,14 @@ class FlowVisionTransformer(nn.Module):
         drop_path_rate: float = 0.0,
         norm_layer=nn.LayerNorm,
         init_std: float = 0.02,
+        seed: int | None = None,
         **kwargs,
     ):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
         self.num_features = self.embed_dim = embed_dim
         self.num_heads = num_heads
         self.cat_cardinalities = list(cat_cardinalities)
@@ -445,5 +462,5 @@ class FlowVisionTransformer(nn.Module):
             x = self.norm(x)
 
         return x
-    
-    
+
+

@@ -13,10 +13,10 @@ The model also uses eight numeric inputs:
 - Log source port and log destination port.
 - A flag for missing start RTT.
 
-Nine more categorical inputs describe CRIC names and ASNs for both ends,
-application, experiment, activity, IP version, and reporting host.
+Five more categorical inputs describe application, experiment, activity,
+IP version, and reporting host.
 
-Preparation fits the numeric scales, target scale, and 11 category
+Preparation fits the numeric scales, target scale, and seven category
 vocabularies on eligible training rows. It gives different IDs to missing and
 unseen category values. It excludes flows with zero or invalid end RTT labels.
 Train and validation labels must be available by their split cutoff. The test
@@ -34,6 +34,8 @@ uv run --locked python -m MLP.train --config configs/mlp.yaml --seed 42 --device
 
 Preparation writes the source data, preprocessing state, and matched feature
 and target files to `data/full_mlp_16_24/`.
+Prepare the data again if its files were made before pair IDs were added. The
+reader requires matching pair IDs in each feature and target file.
 
 Set the model size, learning rate, loss, batch size, number of epochs, and
 patience in `configs/mlp.yaml`. The supplied config uses MAE loss, a batch
@@ -51,6 +53,26 @@ improves. With the supplied config, training stops after three epochs without
 an improvement.
 When training ends, it writes `results.json` with the validation results.
 
+## Tune the MLP
+
+Use one seed for all trials. The search file lists the candidate settings
+and the total number of completed trials. For a full-data study, run:
+
+```powershell
+uv run --locked python -m MLP.tune --config configs/mlp.yaml --search-config configs/mlp_search.yaml --seed 42 --device cuda --data-dir data/full_mlp_16_24 --output-dir data/MLP-tuning-full
+```
+
+The tuning script runs one trial at a time and selects the lowest validation
+MAE. Each trial directory contains its config, checkpoint, and score. The
+study saves its state in `study.log`. If a full-data run stops, repeat the
+same command with the same output directory. It resumes an unfinished trial
+from the checkpoint with the latest saved epoch.
+It then runs the remaining trials. Use one tuning process per output directory.
+Keep the data, configs, seed, and device the same.
+When the study finishes, it writes `best_config.yaml` and `summary.json`.
+It does not open the test files. Use `best_config.yaml` with `MLP.train` for
+each final seed, in a new output directory for each run.
+
 ## Resume a run
 
 If training stops before it writes `results.json`, use the same config and
@@ -61,8 +83,13 @@ uv run --locked python -m MLP.train --config configs/mlp.yaml --seed 42 --device
 ```
 
 The program restores the model, optimizer, epoch history, and PyTorch random
-state from `last.pt`. It can restore the history even if `history.json` is
-incomplete. Resume on the same device for consistent behavior.
+state from the checkpoint with the latest saved epoch. This can be `best.pt`
+when `last.pt` is missing or older. It can restore the history even if
+`history.json` is incomplete. Use the original seed and batch size. Resume
+rejects different values. Resume on the same device for consistent behavior.
+
+Older checkpoints that do not record the seed and batch size cannot resume.
+Start a new run in a new output directory.
 
 ## Evaluate the test split
 

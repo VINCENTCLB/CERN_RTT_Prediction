@@ -7,23 +7,90 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+INTEGER_CATEGORY_COLUMNS = (
+    "meta.activity_id",
+    "meta.ip_version",
+)
+
 
 class FullPreprocessor:
     def __init__(self):
         """Set the feature order and create empty preprocessing state."""
         self.numeric_columns = [
-            "signed_log_start_rtt", "utc_hour_sin", "utc_hour_cos",
-            "utc_weekday_sin", "utc_weekday_cos", "src_port_log",
-            "dst_port_log", "start_rtt_missing",
+            "signed_log_start_rtt",
+            "utc_hour_sin",
+            "utc_hour_cos",
+            "utc_weekday_sin",
+            "utc_weekday_cos",
+            "src_port_log",
+            "dst_port_log",
+            "start_rtt_missing",
         ]
         self.category_columns = [
-            "src_prefix", "dst_prefix",
-            "meta.application", "meta.experiment_name",
-            "meta.activity_id", "meta.ip_version", "meta.syslog.hostname",
+            "src_prefix",
+            "dst_prefix",
+            "meta.application",
+            "meta.experiment_name",
+            "meta.activity_id",
+            "meta.ip_version",
+            "meta.syslog.hostname",
         ]
         self.medians = []
         self.scales = []
         self.vocabularies = {}
+
+    @staticmethod
+    def _format_id_value(value) -> str | None:
+        """Canonical string representation for integer/network IDs (e.g. 123 or 123.0 -> '123')."""
+        if value is None:
+            return None
+        try:
+            if pd.isna(value):
+                return None
+        except (TypeError, ValueError):
+            pass
+
+        if isinstance(value, bool):
+            return str(int(value))
+        if isinstance(value, (int, np.integer)):
+            return str(int(value))
+        if isinstance(value, (float, np.floating)):
+            if not np.isfinite(value):
+                return None
+            if float(value).is_integer():
+                return str(int(value))
+            return str(value)
+
+        text = str(value).strip()
+        if text == "" or text.lower() in {"nan", "none", "<na>"}:
+            return None
+        try:
+            as_float = float(text)
+            if np.isfinite(as_float) and as_float.is_integer():
+                return str(int(as_float))
+        except ValueError:
+            pass
+        return text
+
+    @classmethod
+    def _normalize_category_key(cls, column: str, value) -> str | None:
+        if value is None:
+            return None
+        try:
+            if pd.isna(value):
+                return None
+        except (TypeError, ValueError):
+            pass
+
+        if column in INTEGER_CATEGORY_COLUMNS:
+            return cls._format_id_value(value)
+        text = str(value)
+        return None if text == "<NA>" else text
+
+    @classmethod
+    def _normalize_category_series(cls, column: str, series: pd.Series) -> pd.Series:
+        formatted = [cls._normalize_category_key(column, v) for v in series.tolist()]
+        return pd.Series(formatted, index=series.index, dtype="string")
 
     def fit(self, path):
         """Fit number scales, category IDs, and target scale on training rows."""
@@ -63,10 +130,16 @@ class FullPreprocessor:
                 f"SELECT DISTINCT {name} FROM {source} "
                 f"WHERE split = 'train' AND {name} IS NOT NULL ORDER BY {name}"
             ).fetchall()
-            vocabulary = {}
-            for index, item in enumerate(rows, start=2):
-                vocabulary[str(item[0])] = index
-            self.vocabularies[column] = vocabulary
+            keys = sorted(
+                {
+                    k
+                    for item in rows
+                    if (k := self._normalize_category_key(column, item[0])) is not None
+                }
+            )
+            self.vocabularies[column] = {
+                key: index for index, key in enumerate(keys, start=2)
+            }
         connection.close()
 
     def transform(self, frame):
@@ -77,12 +150,18 @@ class FullPreprocessor:
         src_port = frame["meta.src_port"].to_numpy(dtype=float)
         dst_port = frame["meta.dst_port"].to_numpy(dtype=float)
         missing_rtt = ~np.isfinite(rtt)
-        numbers = np.column_stack((
-            np.sign(rtt) * np.log1p(np.abs(rtt)),
-            np.sin(2 * np.pi * hour / 24), np.cos(2 * np.pi * hour / 24),
-            np.sin(2 * np.pi * weekday / 7), np.cos(2 * np.pi * weekday / 7),
-            np.log1p(src_port), np.log1p(dst_port), missing_rtt.astype(float),
-        ))
+        numbers = np.column_stack(
+            (
+                np.sign(rtt) * np.log1p(np.abs(rtt)),
+                np.sin(2 * np.pi * hour / 24),
+                np.cos(2 * np.pi * hour / 24),
+                np.sin(2 * np.pi * weekday / 7),
+                np.cos(2 * np.pi * weekday / 7),
+                np.log1p(src_port),
+                np.log1p(dst_port),
+                missing_rtt.astype(float),
+            )
+        )
         for index in range(len(self.numeric_columns)):
             values = numbers[:, index]
             values[~np.isfinite(values)] = self.medians[index]
@@ -90,12 +169,15 @@ class FullPreprocessor:
 
         categories = np.empty((len(frame), len(self.category_columns)), dtype=np.int64)
         for index, column in enumerate(self.category_columns):
-            source = frame[column]
-            if column in ("meta.activity_id", "meta.ip_version"):
-                source = source.astype("Int64")
-            values = source.astype("string").map(self.vocabularies[column]).fillna(1)
-            categories[:, index] = values.to_numpy(dtype=np.int64)
-            categories[frame[column].isna().to_numpy(), index] = 0
+            normalized = self._normalize_category_series(column, frame[column])
+            is_missing = normalized.isna().to_numpy()
+            mapped = (
+                normalized.map(self.vocabularies[column])
+                .fillna(1)
+                .to_numpy(dtype=np.int64)
+            )
+            mapped[is_missing] = 0
+            categories[:, index] = mapped
         return numbers.astype(np.float32), categories
 
     def save(self, path):
@@ -116,8 +198,10 @@ class FullPreprocessor:
         """Load the fitted state and check the feature order."""
         state = json.loads(Path(path).read_text(encoding="utf-8"))
         result = cls()
-        if (state["numeric_columns"] != result.numeric_columns
-                or state["category_columns"] != result.category_columns):
+        if (
+            state["numeric_columns"] != result.numeric_columns
+            or state["category_columns"] != result.category_columns
+        ):
             raise ValueError("Preprocessing feature order does not match this code")
         result.medians = state["medians"]
         result.scales = state["scales"]
