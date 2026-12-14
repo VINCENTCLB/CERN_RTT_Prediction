@@ -32,7 +32,7 @@ stages. Reuse the selected settings with `--encoder data/ae-search/best_pretrain
 and `--probe data/ae-search/best_probe.yaml`. The pilot and final seed lists in
 `configs/ae_comparison.yaml` are proposals to align with other models. Launch
 one job per seed on the cluster. A local `--seeds final` loop trains and selects
-ten models using training and validation files.
+four models using training and validation files.
 
 ## Evaluate a checkpoint later
 
@@ -60,4 +60,4 @@ uv run --locked python -m autoencoder.compare data/ae-pilot/results.json data/ml
 
 The report gives MAE and RMSE averaged across seeds, each paired MAE difference
 (candidate minus reference), its mean and sample standard deviation. Positive
-differences favor the reference. Use `--seeds final` for ten matched evaluations.
+differences favor the reference. Use `--seeds final` for four matched evaluations.
