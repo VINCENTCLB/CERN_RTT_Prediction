@@ -809,6 +809,8 @@ class JepaPipelineRunner:
 
         results: dict = {
             "rows": {split: reader.count for split, reader in self.loaders.items()},
+            "validation_pair_id": self.loaders["validation"].pair_id,
+            "preprocessor_hash": self.preprocessor_hash,
             "best_epoch": best_epoch,
             "stopped_epoch": history[-1]["epoch"] if history else epoch_done,
             "stop_reason": "early_stopping" if stopped_early else "max_epochs",
@@ -821,6 +823,7 @@ class JepaPipelineRunner:
         }
         if "test" in self.loaders and self.loaders["test"].include_targets:
             results["test"] = self.evaluate_split("test")
+            results["test_pair_id"] = self.loaders["test"].pair_id
 
         results_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
         if self.plotter is not None:

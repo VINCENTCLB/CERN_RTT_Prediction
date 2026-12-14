@@ -47,11 +47,12 @@ uv run --locked python -m autoencoder.probe evaluate --data-dir data/later --che
 
 Give each model a JSON array with one object per seed, using the format of
 `results.json` from the joint run. Required fields are `seed`, `mae`, `rmse`,
-`split`, `rows` and `preprocessor_hash`. For separate jobs, combine their result
-objects into one array per model. Use identical prepared rows for both runs.
-The comparison checks seed coverage, split, row count and fitted metadata.
-These checks cannot detect two different samples of equal size with the same
-preprocessor. Preserve the same input files throughout.
+`split`, `rows`, `preprocessor_hash` and `pair_id`. For separate jobs, combine their
+result objects into one array per model. Score every checkpoint on the same
+prepared files. The MLP and single-run T-JEPA reports record the identifier as
+`validation_pair_id` or `test_pair_id`. Use the corresponding value for `pair_id`.
+The comparison rejects different preparations even when their row counts and
+preprocessing match. Re-evaluate older reports that lack the identifier.
 
 ~~~sh
 uv run --locked python -m autoencoder.compare data/ae-pilot/results.json data/mlp-validation.json --seeds pilot

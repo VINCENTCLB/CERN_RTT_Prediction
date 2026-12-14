@@ -1,33 +1,11 @@
 from pathlib import Path
-from uuid import uuid4
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-
-def new_pair_metadata(split):
-    """Give both files from one preparation and split the same identifier."""
-    return {b"pair_id": uuid4().hex.encode(), b"split": split.encode()}
-
-
-def check_labeled_pair(split, features, targets):
-    """Validate two Parquet file footers before reading any rows."""
-    feature_tags = features.metadata or {}
-    target_tags = targets.metadata or {}
-    pair_id = feature_tags.get(b"pair_id")
-    if not pair_id or pair_id != target_tags.get(b"pair_id"):
-        raise ValueError(
-            f"{split} features and targets have different or missing pair IDs. Prepare them again."
-        )
-    expected_split = split.encode()
-    if feature_tags.get(b"split") != expected_split or target_tags.get(b"split") != expected_split:
-        raise ValueError(f"Expected both prepared files to belong to the {split} split.")
-    if features.num_rows != targets.num_rows:
-        raise ValueError("Feature and target row counts differ")
-    if features.num_row_groups != targets.num_row_groups:
-        raise ValueError("Feature and target row groups differ")
+from processing.prepared_files import check_labeled_pair, new_pair_metadata as new_pair_metadata
 
 
 class LabeledBatches:
@@ -50,7 +28,7 @@ class LabeledBatches:
         if include_targets:
             self.targets = pq.ParquetFile(directory / f"{split}_targets.parquet")
             try:
-                check_labeled_pair(split, self.features.metadata, self.targets.metadata)
+                self.pair_id = check_labeled_pair(split, self.features.metadata, self.targets.metadata)
             except ValueError:
                 self.close()
                 raise

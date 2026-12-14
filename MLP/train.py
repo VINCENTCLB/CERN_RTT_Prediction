@@ -322,6 +322,8 @@ class FullMlpRun:
         best_epoch, _, _ = self.restore(best_path)
         results = {
             "rows": {name: reader.count for name, reader in self.splits.items()},
+            "validation_pair_id": self.splits["validation"].pair_id,
+            "preprocessor_hash": self.preprocessor_hash,
             "best_epoch": best_epoch,
             "seed": self.seed,
             "loss": self.loss,
@@ -364,6 +366,9 @@ class FullMlpRun:
             self.splits["test"] = reader
             results = {
                 "rows": reader.count,
+                "test_pair_id": reader.pair_id,
+                "preprocessor_hash": self.preprocessor_hash,
+                "seed": self.seed,
                 "best_epoch": best_epoch,
                 "test": self.evaluate("test"),
             }

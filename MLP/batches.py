@@ -5,6 +5,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
+from processing.prepared_files import check_labeled_pair
+
 
 class LabeledBatches:
     def __init__(self, directory, split, num_features, category_sizes):
@@ -13,24 +15,13 @@ class LabeledBatches:
         self.targets = pq.ParquetFile(directory / f"{split}_targets.parquet")
         self.num_features = num_features
         self.category_sizes = category_sizes
-        if self.features.metadata.num_rows != self.targets.metadata.num_rows:
-            raise ValueError("Feature and target row counts differ")
-        if self.features.num_row_groups != self.targets.num_row_groups:
-            raise ValueError("Feature and target row groups differ")
+        try:
+            self.pair_id = check_labeled_pair(split, self.features.metadata, self.targets.metadata)
+        except ValueError:
+            self.close()
+            raise
         feature_schema = self.features.schema_arrow
         target_schema = self.targets.schema_arrow
-        feature_metadata = feature_schema.metadata or {}
-        target_metadata = target_schema.metadata or {}
-        pair_id = feature_metadata.get(b"pair_id")
-        if not pair_id or pair_id != target_metadata.get(b"pair_id"):
-            raise ValueError(
-                "Feature and target files have different or missing pair IDs; prepare them again"
-            )
-        if (
-            feature_metadata.get(b"split") != split.encode()
-            or target_metadata.get(b"split") != split.encode()
-        ):
-            raise ValueError("Prepared split does not match requested split")
         if (feature_schema.field("row_id").type != pa.int64()
                 or feature_schema.field("x_num").type != pa.list_(pa.float32(), num_features)
                 or feature_schema.field("x_cat").type != pa.list_(pa.int64(), len(category_sizes))
