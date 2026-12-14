@@ -81,16 +81,17 @@ class DropPath(nn.Module):
         return drop_path(x, self.drop_prob, self.training)
 
 
-"""Simple neural network with one hidden layer and GELU activation
+
+class MLP(nn.Module):
+    """Simple neural network with one hidden layer and GELU activation
     input -> Linear -> GELU -> Dropout -> Linear -> Dropout -> output
-parameters:
+    parameters:
     in_features (int): Number of input features
     hidden_features (int, optional): Number of hidden features. Defaults to None.
     out_features (int, optional): Number of output features. Defaults to None.
     act_layer (nn.Module, optional): Activation layer. Defaults to nn.GELU.
     drop (float, optional): Dropout rate. Defaults to 0.
-"""
-class MLP(nn.Module):
+    """
 
     def __init__(self, in_features, hidden_features=None, out_features=None, act_layer=nn.GELU, drop=0.):
         super().__init__()
@@ -109,11 +110,13 @@ class MLP(nn.Module):
         x = self.drop(x)
         return x
     
-"""Attention mechanism with multi-head attention with non varying input and output dimensions. 
-It computes the attention scores and applies them to the value vectors to produce the output.
+
+class Attention(nn.Module):
+    """Attention mechanism with multi-head attention with non varying input and output dimensions. 
+    It computes the attention scores and applies them to the value vectors to produce the output.
 
 
-parameters:
+    parameters:
     dim (int): Number of input and output features (across all heads).
     dim = num_heads * head_dim
     num_heads (int, optional): Number of attention heads. Defaults to 8.
@@ -121,8 +124,7 @@ parameters:
     qk_scale (float, optional): Override default qk scale of head_dim ** -0.5 if set. Defaults to None.
     attn_drop (float, optional): Dropout rate for attention weights. Defaults to 0.
     proj_drop (float, optional): Dropout rate for output projection. Defaults to 0.
-"""
-class Attention(nn.Module):
+    """
     def __init__(self, dim, num_heads=8, qkv_bias=False, qk_scale=None, attn_drop=0., proj_drop=0.):
         super().__init__()
         self.num_heads = num_heads
@@ -187,8 +189,13 @@ class FlowFeatureEmbed(nn.Module):
         embed_dim (int): Dimension of the embedding space.
     """
 
-    def __init__(self, cat_cardinalities: list[int], num_continuous: int, embed_dim: int = 768):
+    def __init__(self, cat_cardinalities: list[int], num_continuous: int, embed_dim: int = 768, seed: int | None = None):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
+                
         self.cat_cardinalities = list(cat_cardinalities)
         self.num_continuous = num_continuous
         self.num_tokens = len(self.cat_cardinalities) + self.num_continuous
@@ -251,9 +258,14 @@ class NetFlowTPredictor(nn.Module):
         drop_path_rate=0.0,
         norm_layer=nn.LayerNorm,
         init_std=0.02,
+        seed: int | None = None,
         **kwargs
     ):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
         self.predictor_embed = nn.Linear(embed_dim, predictor_embed_dim, bias=True)
         dpr = [x.item() for x in torch.linspace(0, drop_path_rate, depth)]  # stochastic depth decay rule
         
@@ -360,9 +372,14 @@ class FlowVisionTransformer(nn.Module):
         drop_path_rate: float = 0.0,
         norm_layer=nn.LayerNorm,
         init_std: float = 0.02,
+        seed: int | None = None,
         **kwargs,
     ):
         super().__init__()
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
         self.num_features = self.embed_dim = embed_dim
         self.num_heads = num_heads
         self.cat_cardinalities = list(cat_cardinalities)
