@@ -5,5 +5,5 @@ hidden_width: 64
 mask_ratio: 0.3
 lr: 0.001
 weight_decay: 0.00001
-batch_size: 128
+batch_size: 2048
 epochs: 3

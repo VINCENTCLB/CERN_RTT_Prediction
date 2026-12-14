@@ -74,7 +74,7 @@ class JepaExperimentConfig:
     sample_hash_threshold: int = 100
 
     # Batching & general training
-    batch_size: int = 256
+    batch_size: int = 1024
     seed: int = 42
     patience: int = 3
     max_eval_train_batches: int | None = 128
@@ -957,7 +957,7 @@ def parse_args() -> JepaExperimentConfig:
     parser.add_argument("--sample-val-rows", type=int, default=500)
     parser.add_argument("--sample-hash-threshold", type=int, default=100)
 
-    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--batch-size", type=int, default=JepaExperimentConfig.batch_size)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--patience", type=int, default=3)
     parser.add_argument("--device", type=str, default="auto")
