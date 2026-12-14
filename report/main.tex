@@ -1,57 +1,228 @@
-\documentclass[10pt,conference,compsocconf]{IEEEtran}
+\documentclass[letterpaper,twocolumn,10pt]{article}
 
-\usepackage{hyperref}
+\usepackage[top=1in,bottom=1in,left=.75in,right=.75in]{geometry}
 \usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc}
+
+\newcommand{\todo}[1]{{\color{red}\textbf{TODO:} #1}}
+
+\setlength{\columnsep}{.33in}
+
+\title{\todo{Predicting Changes in Network Round-Trip Time from Flow Metadata}}
+\author{
+Vincent Coulombeau\\
+\texttt{vincent.coulombeau@epfl.ch}
+\and
+Jiayi Fang\\
+\texttt{jiayi.fang@epfl.ch}
+\and
+Aurore Ruobing Zhang\\
+\texttt{aurore.zhang@epfl.ch}
+}
+\date{}
 
 \begin{document}
-
-\title{WE NEED A GOOD TITLE}
-
-\author{
-\IEEEauthorblockN{Aurore Ruobing Zhang}
-\IEEEauthorblockA{\texttt{aurore.zhang@epfl.ch}}
-\and
-\IEEEauthorblockN{Jiayi Fang}
-\IEEEauthorblockA{\texttt{jiayi.fang@epfl.ch}}
-\and
-\IEEEauthorblockN{Vincent Coulombeau}
-\IEEEauthorblockA{\texttt{vincent.coulombeau@epfl.ch}}
-}
-
 \maketitle
 
 \begin{abstract}
-TO DO
+\todo{}
 \end{abstract}
 
 \section{Introduction}
-TO DO
+
+Round-trip time (RTT) can change during a network flow. Predicting this change could help us understand how network delay develops. The model must use information available when the start RTT is observed. End-of-flow measurements define the target, but they are unavailable at prediction time.
+
+Self-supervised learning can learn from flow features without using RTT labels during pretraining. A masked autoencoder reconstructs hidden feature values. A JEPA-style model predicts representations of hidden features. These different training objectives lead to our central question:
+
+\noindent\textbf{Research question.}
+Do JEPA-style flow representations improve the prediction of
+$\Delta\mathrm{RTT}$ compared with a supervised MLP and representations
+learned by a masked autoencoder?
+
+To answer this question, we use a Firefly telemetry dataset with chronological training, validation, and test splits. We evaluate the models on the same RTT prediction task. Simple predictors provide reference results. We compare prediction errors using mean absolute error and root mean squared error.
+\todo{I am not sure, but do we need to mention our end result here? Like model MLP/autoencoder/T-JEPA performed better}
 
 \section{Background}
-Self-supervised learning (SSL) can use records without task labels to learn representations for later prediction tasks. We reviewed three approaches: joint-embedding methods, reconstruction methods, and joint-embedding predictive architectures (JEPAs).
 
-Joint-embedding methods encode two related views of a record and train their representations to agree. SCARF creates one view by replacing selected feature values with values drawn from the same columns \cite{scarf}. Its contrastive loss brings views of the same record together and separates views of different records. In network traffic, this replacement could produce feature combinations that do not occur in real flows. Hosts with many records could also have more influence on the learned representation. This could impose risks to our data.
+\subsection{Self-Supervised Learning for Tabular Data}
 
-Reconstruction methods train a model to recover hidden or changed values. VIME combines value reconstruction with a task that identifies changed fields \cite{vime}. This can teach the model relations between fields. The changes could also create unrealistic traffic records.
+Self-supervised learning (SSL) uses records without task labels to learn representations for later prediction. We reviewed methods that compare two views of a record and methods that reconstruct changed values.
 
-A JEPA predicts a representation of hidden information instead of its original values \cite{ijepa}. T-JEPA applies this approach to tabular data \cite{tjepa}. It uses separate sets of visible and target features and does not need feature replacement. Its regularization token helps address representation collapse, where embeddings become too similar to distinguish records. Our research opportunity is to test whether feature masking preserves useful relations in network flows and whether the resulting embeddings improve RTT prediction.
+SCARF creates a second view by replacing selected values with values from the same columns \cite{scarf}. It trains the representations of the two views to agree. In network flows, this replacement could create combinations of features that do not occur in real traffic. Hosts with many flows could also have more influence if we sample flows without limits.
+
+VIME trains a model to identify changed fields and recover their original values \cite{vime}. These tasks can help the model learn relations between fields. As with SCARF, changed values could create flow records that do not occur in real traffic.
+
+\subsection{Joint-Embedding Predictive Architectures}
+
+A joint-embedding predictive architecture (JEPA) predicts a representation of hidden information from visible information \cite{ijepa}. T-JEPA applies this idea to tabular data \cite{tjepa}. During training, it hides selected features from the context encoder. The model uses the visible features to predict the target encoder's representations of the hidden features. It does not create substitute feature values. T-JEPA also uses regularization tokens to reduce the risk of representation collapse, where embeddings become too similar.
+
 
 \section{Dataset and Prediction Task}
-The data (a Firefly telemetry extract of about 67 million reconstructed flows over seven days in October 2026)
-The Fireflies dataset is release contains 67,244,519 flow records. Each record includes its start and end times, start and end RTT values, and network metadata such as IP addresses, ports, application, and experiment. We predict $\Delta\mathrm{RTT}=\mathrm{end\_rtt}-\mathrm{start\_rtt}$ after the start RTT is available. We use end-of-flow information to define and check the target. This is keeping outside of the predictor.
 
-The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records. The rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. The physical RTT unit ???
+\subsection{Flow Dataset and Prediction Target}
+We use a Firefly telemetry extract containing 67,244,519 reconstructed flows from October 7--14, 2026. Each record includes start and end times, start and end RTT values, and network metadata such as IP addresses, ports, application, and experiment.
 
-IP addresses can be grouped into network prefixes at different lengths. A
-shorter prefix groups more addresses and gives a broader network description;
-a longer prefix identifies a narrower network but creates more distinct
-categories. We selected one length per IP version in a preliminary ablation using training and validation data. Of the seven pairs tested, IPv4 /16 and
-IPv6 /24 had the lowest validation MAE on the sample. We use these lengths
-for source and destination addresses in subsequent experiments that include
-IP-prefix features. The candidate pairs, procedure, and reproduction steps
-are in Appendix~\ref{app:prefix-ablation}.
+After the start RTT is observed, we predict the change in RTT:
+\[
+\Delta\mathrm{RTT}
+= \mathrm{RTT}_{\mathrm{end}}-\mathrm{RTT}_{\mathrm{start}}.
+\]
+End RTT, flow end time, and other end-of-flow fields are used to construct or validate labels. They are excluded from the model inputs.
+
+\subsection{Chronological Data Splits}
+The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records.
+
+\subsection{Data Quality and Label Eligibility}
+The eligibility rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. The physical unit of the RTT values ... \todo{Need confirmation with Carmen if they are in seconds?}
+
+\section{Data Preparation}
+
+\subsection{Feature Construction}
+IP addresses can be grouped into network prefixes of different lengths. A shorter prefix groups more addresses and gives a broader network description. A longer prefix identifies a narrower network but creates more distinct categories.
+
+We selected one length per IP version in a preliminary ablation using training and validation data. Of the seven pairs tested, IPv4 /16 and IPv6 /24 had the lowest validation MAE on the sample. We use these lengths for source and destination addresses in experiments that include IP-prefix features. Appendix~\ref{app:prefix-ablation} gives the candidate pairs, procedure, and reproduction steps.
+
+% Add the other numeric and categorical features here.
+
+\subsection{Preprocessing and Leakage Controls}
+% Explain how training data sets numeric scales and category vocabularies.
+% Explain how the same preprocessing is applied to validation and test data.
+% Describe the checks that keep end-of-flow fields out of model inputs.
 
 
+\section{Methods}
+\subsection{Simple Prediction Baselines}
+
+We compare the learned models with two simple predictors. The zero-change baseline predicts $\widehat{\Delta\mathrm{RTT}}=0$ for every flow. It assumes that the RTT at the end of a flow equals the RTT observed at the start. The training-median baseline predicts the median $\Delta\mathrm{RTT}$ of the eligible training flows for every flow. Both baselines use fixed predictions and require no model training.
+
+\subsection{Supervised MLP}
+
+The supervised multilayer perceptron (MLP) uses numerical flow features and categorical metadata. The model maps each categorical value to a learned vector of eight values. It joins these vectors with the numerical features. A dense layer with 32 units and a ReLU activation processes the combined input. The output layer predicts one value for $\Delta\mathrm{RTT}$. Figure~\ref{fig:mlp-flow} shows this path.
+
+\begin{figure}[H]
+    \centering
+    \small
+    \begin{tabular}{c}
+        Numerical features and categorical IDs \\
+        $\downarrow$ \\
+        \shortstack{Categorical embeddings (8 values per field)\\
+                    joined with numerical features} \\
+        $\downarrow$ \\
+        Dense layer (32 units) and ReLU \\
+        $\downarrow$ \\
+        Predicted $\Delta\mathrm{RTT}$
+    \end{tabular}
+    \caption{Prediction path of the supervised MLP.}
+    \label{fig:mlp-flow}
+\end{figure}
+
+Before training, we center the target by the training median and scale it by the training interquartile range. The implementation supports smooth L1 loss and mean absolute error loss. Adam updates the dense layers and categorical embeddings. We select the epoch with the lowest validation MAE. We then convert predictions back to the original target scale. Appendix~\ref{app:mlp-settings} lists the current training defaults.
+
+
+
+\subsection{Masked Autoencoder}
+
+The masked autoencoder learns from flow features by hiding selected fields and reconstructing their values. Figure~\ref{fig:masked-ae} shows...
+\todo{}
+
+\begin{figure}[H]
+    \centering
+    \resizebox{\columnwidth}{!}{%
+        \input{figures/masked_autoencoder.tex}%
+    }
+    \caption{Masked autoencoder pretraining and downstream RTT prediction. Reconstruction loss uses only the masked fields.}
+    \label{fig:masked-ae}
+\end{figure}
+
+\subsection{JEPA-Style Model}
+
+Figure~\ref{fig:jepa-architecture} shows the model architecture. Each flow feature becomes a token. The model uses visible tokens to predict representations of masked tokens.
+\todo{}
+
+\begin{figure*}[t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/t_jepa_architecture.tex}}
+    \caption{Architecture of the JEPA-style model. The context encoder processes visible feature tokens. The predictor estimates representations of masked tokens produced by the target encoder.}
+    \label{fig:jepa-architecture}
+\end{figure*}
+
+\section{Experimental Setup}
+\subsection{Evaluation Metrics}
+
+Let $y_i$ be the observed $\Delta\mathrm{RTT}$ for flow $i$, and let $\hat{y}_i$ be its prediction. For $N$ evaluated flows, we calculate mean absolute error (MAE) and root mean squared error (RMSE):
+\[
+\mathrm{MAE}
+= \frac{1}{N}\sum_{i=1}^{N}|\hat{y}_i-y_i|,
+\qquad
+\mathrm{RMSE}
+= \sqrt{\frac{1}{N}\sum_{i=1}^{N}(\hat{y}_i-y_i)^2}.
+\]
+Lower values indicate better predictions. RMSE gives more weight to large errors than MAE. We use validation MAE to select the MLP settings and report both metrics on the test split. \todo{application to masked autoencoder and T-JEPA}
+
+\subsection{MLP Hyperparameter Tuning}
+
+We tuned the MLP with Optuna over 12 trials, selecting hyperparameters by validation mean absolute error (MAE). The TPE sampler used seed 2026 and four startup trials. Each trial used training seed 42, MAE loss, a batch size of 4,096, and no dropout. Training was limited to 12 epochs per trial, with early stopping after three consecutive epochs without an improvement in validation MAE. We retained each trial’s best validation checkpoint, selected the trial with the lowest validation MAE, and evaluated it once on the held-out test set. Appendix~\ref{app:mlp-tuning} lists the search space and selected settings.
+
+\subsection{Comparison Protocol}
+% Specify the exact rows and features used for each comparison.
+% Explain when the test split is evaluated.
+% Identify any exploratory runs that use a different sample.
+
+\section{Results}
+\subsection{Supervised MLP Results}
+
+The selected MLP checkpoint was saved at epoch 4. It achieved a validation MAE of 1.7008. Table~\ref{tab:mlp-test} compares its test performance with the simple baselines on 10,086,493 eligible flows.
+
+\begin{table}[H]
+    \centering
+    \caption{Test errors for the tuned MLP and simple baselines. Values are in the released RTT target units.}
+    \label{tab:mlp-test}
+    \small
+    \begin{tabular}{lrr}
+        \toprule
+        Model & MAE & RMSE \\
+        \midrule
+        Tuned MLP & \textbf{3.8946} & 228.6438 \\
+        Training median & 5.2358 & \textbf{228.5092} \\
+        Zero change & 6.4416 & 228.5772 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+\todo{}
+\subsection{Main Predictive Performance}
+% Table of simple baselines, MLP, and evaluated representation models.
+% Show row counts and MAE/RMSE on a common evaluation set.
+
+\subsection{Error Analysis}
+% Examine error distributions and performance by relevant flow groups
+% or target ranges.
+
+\subsection{Ablations and Preliminary Experiments}
+% Summarize the prefix study and any regularization experiments.
+% Keep full settings and tables in the appendix.
+% Label small prototype runs as preliminary.
+
+\section{Discussion}
+\subsection{Answer to the Research Question}
+% Interpret what the results show about prediction and pretraining.
+
+\subsection{Limitations}
+% Discuss the short observation window, uncertain RTT unit,
+% label exclusions, sample size, and model comparison limits.
+
+\section{Conclusion}
+% Give a direct answer supported by the final results.
+% End with the most useful next experiment.
+
+
+
+\newpage
 \begin{thebibliography}{4}
 \bibitem{scarf} D. Bahri et al., ``SCARF: Self-Supervised Contrastive Learning using Random Feature Corruption,'' 2021. [Online]. Available: \url{https://arxiv.org/abs/2106.15147}
 \bibitem{vime} J. Yoon et al., ``VIME: Extending the Success of Self- and Semi-supervised Learning to Tabular Domain,'' \emph{Advances in Neural Information Processing Systems}, 2020. [Online]. Available: \url{https://proceedings.neurips.cc/paper/2020/hash/7d97667a3e056acab9aaf653807b4a03-Abstract.html}
@@ -61,7 +232,7 @@ are in Appendix~\ref{app:prefix-ablation}.
 
 \newpage 
 
-\appendices
+\appendix
 \section{Preliminary IP-Prefix Selection}
 \label{app:prefix-ablation}
 
@@ -100,6 +271,63 @@ IPv4 /16 and IPv6 /24 had the lowest validation MAE on this sample,
 at epoch 11. We use these lengths in later experiments with IP-prefix
 features. This single-seed sample result does not establish which pair
 is best on the full dataset.
+
+\section{Selected MLP Architecture and Training Settings}
+\label{app:mlp-settings}
+
+Table~\ref{tab:mlp-settings} lists the settings of the MLP selected by the full-data Optuna search. Optuna selected the embedding width, hidden layer width, learning rate, and weight decay. The other settings were fixed across trials.
+
+\begin{table}[H]
+    \centering
+    \caption{Settings of the selected full-data MLP.}
+    \label{tab:mlp-settings}
+    \small
+    \begin{tabular}{ll}
+        \hline
+        Setting & Value \\
+        \hline
+        Categorical embedding width & 8 \\
+        Hidden layer width & 128 \\
+        Hidden activation & ReLU \\
+        Output size & 1 \\
+        Loss & MAE \\
+        Optimizer & Adam \\
+        Learning rate & 0.003 \\
+        Batch size & 4,096 \\
+        Maximum epochs & 12 \\
+        Early-stopping patience & 3 epochs \\
+        Dropout & 0 \\
+        Weight decay & 0 \\
+        Training seed & 42 \\
+        Best checkpoint epoch & 4 \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\section{MLP Hyperparameter Search}
+\label{app:mlp-tuning}
+
+We ran 12 Optuna trials on 46,678,966 eligible training flows. Each trial used validation MAE on 9,992,840 flows to evaluate its settings. The TPE sampler used seed 2026 and four startup trials. Table~\ref{tab:mlp-search} lists the candidate values. The test split was not used during the search.
+
+\begin{table}[H]
+    \centering
+    \caption{Candidate values for the 12-trial Optuna search.}
+    \label{tab:mlp-search}
+    \small
+    \begin{tabular}{ll}
+        \hline
+        Setting & Candidate values \\
+        \hline
+        Learning rate & 0.0003, 0.001, 0.003 \\
+        Embedding width & 4, 8, 16 \\
+        Hidden layer width & 32, 64, 128 \\
+        Weight decay & 0, $10^{-6}$, $10^{-5}$, $10^{-4}$ \\
+        \hline
+    \end{tabular}
+\end{table}
+
+Trial 2 had the lowest validation MAE at 1.7008. Its best checkpoint was saved at epoch 4. We evaluated that checkpoint on the test split after model selection.
+
 
 \section{Reproducibility}
 
