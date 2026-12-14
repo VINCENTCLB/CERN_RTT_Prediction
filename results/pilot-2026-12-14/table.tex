@@ -1,0 +1,16 @@
+\begin{table}[t]
+\centering
+\caption{Pilot validation errors for $\Delta$RTT in the original target units. Each model used 1,024 training and 256 validation flows. Values show the mean and sample standard deviation over three seeds.}
+\label{tab:pilot-validation-20261214}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\hline
+Model & MAE & RMSE \\
+\hline
+MLP & $1.999 \pm 0.023$ & $5.929 \pm 0.042$ \\
+Masked AE & $2.191 \pm 0.076$ & $6.082 \pm 0.040$ \\
+T-JEPA & $2.268 \pm 0.057$ & $5.978 \pm 0.030$ \\
+\hline
+\end{tabular}
+\end{table}
