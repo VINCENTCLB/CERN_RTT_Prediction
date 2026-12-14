@@ -20,7 +20,7 @@ from architecture.model import *
 from MLP.prepare import FullDataPreparation
 from MLP.prepare_sample import prepare_sample
 from processing.feature_builder import FeatureBuilder
-from processing.preprocessor import FullPreprocessor
+from processing.preprocessor import FullPreprocessor, parse_flow_starts
 from T_JEPA.batch_JEPA import LabeledBatches, new_pair_metadata
 from T_JEPA.JEPA import JEPA
 from T_JEPA.plotting import JepaPlotter
@@ -192,10 +192,10 @@ class JepaPipelineRunner:
         df = sample_df.copy()
         df["split"] = split
 
-        start_ts = pd.to_datetime(df["flow_start"], utc=True, errors="coerce")
-        df["hour_utc"] = start_ts.dt.hour.fillna(0).astype(np.int64)
+        start_ts = parse_flow_starts(df["flow_start"])
+        df["hour_utc"] = start_ts.dt.hour.astype(np.int64)
         # pandas dayofweek: Mon=0..Sun=6 -> DuckDB dow: Sun=0, Mon=1, ..., Thu=4, Sat=6
-        df["day_of_week_utc"] = (((start_ts.dt.dayofweek + 1) % 7).fillna(0).astype(np.int64))
+        df["day_of_week_utc"] = ((start_ts.dt.dayofweek + 1) % 7).astype(np.int64)
 
         if "meta.protocol" not in df.columns:
             df["meta.protocol"] = "unknown"

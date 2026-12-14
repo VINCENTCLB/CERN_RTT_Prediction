@@ -5,7 +5,7 @@ import pandas as pd
 import torch
 
 from MLP.model import MLP
-from processing.preprocessor import FullPreprocessor
+from processing.preprocessor import FullPreprocessor, parse_flow_starts
 from processing.ip_addresses import IpPrefixes
 
 
@@ -43,7 +43,7 @@ def plot_curves(rows, path, title_prefix="Sample"):
 
 def load_split(path, preprocessor):
     frame = pd.read_parquet(path)
-    start = pd.to_datetime(frame["flow_start"], utc=True)
+    start = parse_flow_starts(frame["flow_start"])
     frame["hour_utc"] = start.dt.hour
     frame["day_of_week_utc"] = (start.dt.dayofweek + 1) % 7
     addresses = pd.unique(pd.concat((frame["meta.src_ip"], frame["meta.dst_ip"])))
