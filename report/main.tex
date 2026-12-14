@@ -4,7 +4,9 @@
 \usepackage{graphicx}
 \usepackage{amsmath}
 \usepackage{booktabs}
-\quad
+\usepackage{float}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
 \usepackage{xcolor}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,calc}
@@ -146,9 +148,7 @@ Let $y_i$ be the observed $\Delta\mathrm{RTT}$ for flow $i$, and let $\hat{y}_i$
 \[
 \mathrm{MAE}
 = \frac{1}{N}\sum_{i=1}^{N}|\hat{y}_i-y_i|,
-\usepackage{float}
-\usepackage{xurl}
-\usepackage[hidelinks]{hyperref}
+\quad
 \mathrm{RMSE}
 = \sqrt{\frac{1}{N}\sum_{i=1}^{N}(\hat{y}_i-y_i)^2}.
 \]
@@ -210,26 +210,6 @@ but its RMSE was slightly higher
 Held-out scores for the masked autoencoder and T-JEPA are
 still pending. The validation experiments below cannot
 establish how these models rank on the test set.
-```
-
-\begin{table}[H]
-    \centering
-    \caption{Test errors in the released RTT target units. Reported results use 10,086,493 eligible flows.}
-    \label{tab:predictive-performance}
-    \small
-    \begin{tabular}{lrr}
-        \toprule
-        Model & MAE & RMSE \\
-        \midrule
-        Zero change & 6.4416 & 228.5772 \\
-        Training median & 5.2358 & \textbf{228.5092} \\
-        Supervised MLP & \textbf{3.8946} & 228.6438 \\
-        Masked autoencoder & - & - \\
-        T-JEPA & - & - \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-\todo{}
 
 \subsection{Error Analysis}
 % Examine error distributions and performance by relevant flow groups
