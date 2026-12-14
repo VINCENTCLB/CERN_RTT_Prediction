@@ -46,7 +46,8 @@ Tabular flow records are unordered columns rather than 2D image patches, so 2D v
 1. **Phase 1 — Self-supervised pretraining (`pretrain_step` + `update_target_encoder`)**:
    * Runs `target_encoder` (`copy.deepcopy(context_encoder)`, `requires_grad = False`, `eval()`) with `masks=None` under `torch.no_grad()` over all start-event tokens and gathers `z_tgt` at `tgt_masks`.
    * Runs `context_encoder` with gradients on `ctx_masks` to get `z_ctx`, predicts `z_pred = predictor(z_ctx, ctx_masks, tgt_masks)`, optionally LayerNorm-normalizes `z_pred` and `z_tgt`, computes `smooth_l1`, `mse`, or `l1` loss, updates `context_encoder` + `predictor` via optimizer, and updates `target_encoder` via EMA: $\bar{\theta} \leftarrow \tau\bar{\theta} + (1-\tau)\theta$ (with optional cosine annealing from `ema_tau` to `ema_tau_end`).
-   * Computes anti-collapse metrics (`feat_std` and singular-value entropy `effective_rank`) via `compute_collapse_metrics`.
+   * Each optimizer step updates the context encoder first. The target encoder then takes its exponential moving average of the updated weights.
+   * The collapse metrics (`feat_std` and `effective_rank`) measure variation across the mean-pooled flow embeddings used for RTT prediction.
 2. **Phase 2 — Downstream $\Delta\text{RTT}$ probing / fine-tuning (`encode_flow` + `finetune_step`)**:
    * Encodes all start-event tokens (`masks=None`) using `target_encoder` or `context_encoder` (`use_target_encoder`), mean-pools across tokens to `(B, embed_dim)`, and passes the representation through `rtt_head` (`LayerNorm -> Linear(embed_dim, head_hidden_dim) -> GELU -> Linear(head_hidden_dim, 1)`) against normalized `delta_rtt` (`(y - target_center) / target_scale`).
    * Supports either **frozen-encoder probing** (`freeze_encoder=True`, updating `rtt_head`) or **unfrozen fine-tuning** (`freeze_encoder=False`, updating both `rtt_head` and the selected encoder).

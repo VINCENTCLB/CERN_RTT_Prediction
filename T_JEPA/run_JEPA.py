@@ -321,9 +321,9 @@ class JepaPipelineRunner:
             if split in expected_counts and loader.count != expected_counts[split]:
                 loader.close()
                 raise ValueError(f"Prepared {split} count does not match metadata")
-            if split == "validation" and loader.count == 0:
+            if loader.count == 0 and (split == "validation" or has_targets):
                 loader.close()
-                raise ValueError("Validation split must contain at least one row.")
+                raise ValueError(f"{split.capitalize()} split must contain at least one row.")
             self.loaders[split] = loader
 
     def close(self) -> None:
@@ -474,6 +474,8 @@ class JepaPipelineRunner:
         global_step = 0
 
         for epoch in range(cfg.pretrain_epochs):
+            self.model.context_encoder.train()
+            self.model.predictor.train()
             batch_csv = log_dir / f"pretrain_batches_epoch_{epoch + 1}.csv"
             total_loss = 0.0
             total_rows = 0
@@ -501,7 +503,6 @@ class JepaPipelineRunner:
                         ctx_masks=ctx_masks,
                         tgt_masks=tgt_masks,
                         step=global_step,
-                        update_ema=True,
                         log_collapse=(cfg.log_collapse_every > 0 and step % cfg.log_collapse_every == 0),
                     )
                     loss_tensor = out["loss"]
@@ -509,10 +510,10 @@ class JepaPipelineRunner:
                         raise RuntimeError("Non-finite JEPA pretraining loss encountered")
                     loss_tensor.backward()
                     optimizer.step()
+                    last_tau = self.model.update_target_encoder(step=global_step)
 
                     rows = x_cont_t.size(0)
                     loss_val = float(loss_tensor.item())
-                    last_tau = float(out["ema_tau"])
                     if "collapse" in out:
                         last_collapse = out["collapse"]
 
@@ -541,7 +542,6 @@ class JepaPipelineRunner:
                             ctx_masks=v_ctx,
                             tgt_masks=v_tgt,
                             step=global_step,
-                            update_ema=False,
                             log_collapse=True,
                         )
                         v_loss_sum += float(v_out["loss"].item()) * vx_cont_t.size(0)
@@ -628,9 +628,10 @@ class JepaPipelineRunner:
             if max_batches is not None and batch_idx >= max_batches:
                 break
 
-        denom = max(1, count)
+        if count == 0:
+            raise ValueError(f"Cannot score {split} without labeled rows.")
         return {
-            name: {"mae": abs_sum / denom, "rmse": (sq_sum / denom) ** 0.5}
+            name: {"mae": abs_sum / count, "rmse": (sq_sum / count) ** 0.5}
             for name, (abs_sum, sq_sum) in totals.items()
         }
 

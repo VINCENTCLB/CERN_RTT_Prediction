@@ -304,12 +304,12 @@ class TinyJepaPipelineTest:
                         ctx_masks=ctx_masks,
                         tgt_masks=tgt_masks,
                         step=global_step,
-                        update_ema=True,
                         log_collapse=(global_step % 10 == 0),
                     )
                     assert torch.isfinite(out["loss"]), "Non-finite JEPA pretraining loss"
                     out["loss"].backward()
                     optimizer.step()
+                    self.model.update_target_encoder(step=global_step)
 
                     total_loss += float(out["loss"].item())
                     steps += 1

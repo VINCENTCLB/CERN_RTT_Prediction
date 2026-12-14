@@ -132,11 +132,15 @@ class JEPA(nn.Module):
 
         latents: (B, N, D) or (B, D)
         """
-        flat = latents.reshape(-1, latents.size(-1)).float()
-        if flat.size(0) < 2:
+        flows = latents.float()
+        if flows.ndim == 3:
+            flows = flows.mean(dim=1)
+        if flows.size(0) < 2:
             return {"feat_std": 0.0, "effective_rank": 0.0}
 
-        centered = flat - flat.mean(dim=0, keepdim=True)
+        # Subtract one flow first so identical rows center to exactly zero.
+        differences = flows - flows[:1]
+        centered = differences - differences.mean(dim=0, keepdim=True)
         feat_std = centered.std(dim=0, unbiased=False).mean().item()
 
         # Effective rank via singular value entropy
@@ -162,11 +166,9 @@ class JEPA(nn.Module):
         ctx_masks,
         tgt_masks,
         step: int | None = None,
-        update_ema: bool = True,
         log_collapse: bool = False,
     ) -> dict[str, torch.Tensor | float | dict[str, float]]:
-        self.context_encoder.train()
-        self.predictor.train()
+        """Compute the latent loss. The training loop updates the target after its optimizer step."""
         self.target_encoder.eval()
 
         with torch.no_grad():
@@ -177,13 +179,11 @@ class JEPA(nn.Module):
         z_pred = self.predictor(z_ctx, ctx_masks, tgt_masks)
         loss = self._compute_loss(z_pred, z_tgt)
 
-        tau_used = self.update_target_encoder(step=step) if update_ema else self.get_ema_tau(step)
-
         out: dict[str, torch.Tensor | float | dict[str, float]] = {
             "loss": loss,
             "z_pred": z_pred,
             "z_tgt": z_tgt,
-            "ema_tau": tau_used,
+            "ema_tau": self.get_ema_tau(step),
         }
         if log_collapse:
             out["collapse"] = self.compute_collapse_metrics(full_tgt)
