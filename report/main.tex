@@ -14,7 +14,7 @@
 
 \setlength{\columnsep}{.33in}
 
-\title{\todo{Predicting Changes in Network Round-Trip Time from Flow Metadata}}
+\title{\textbf{Predicting Changes in Network Round-Trip Time from Flow Metadata}}
 \author{
 Vincent Coulombeau\\
 \texttt{vincent.coulombeau@epfl.ch}
@@ -61,33 +61,19 @@ A joint-embedding predictive architecture (JEPA) predicts a representation of hi
 
 We use a Firefly telemetry extract containing 67,244,519 reconstructed flows from October 7--14, 2026. Each record includes start and end times, start and end RTT values, and network metadata such as IP addresses, ports, application, and experiment.
 
-After the start RTT is observed, we predict the change in RTT:
-\[
-\Delta\mathrm{RTT}
-= \mathrm{RTT}_{\mathrm{end}}-\mathrm{RTT}_{\mathrm{start}}.
-\]
+After the start RTT is observed, we predict the change in RTT, $\Delta\mathrm{RTT}=\mathrm{RTT}_{\mathrm{end}}-\mathrm{RTT}_{\mathrm{start}}$.
 End RTT, flow end time, and other end-of-flow fields are used to construct or validate labels. They are excluded from the model inputs to prevent data leakage.
 
 The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records. The rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. \todo{Confirm the physical RTT unit with Carmen.}
 
-\section{Exploratory Data Analysis}
+\section{Data Exploration and Preparation}
 \label{sec:eda}
 
-The following summaries come from the full raw extract before label eligibility rules. Start RTT is a numerical measurement, while IP addresses, applications, experiments, and hostnames are categorical fields. The prepared MLP input has eight numerical and 11 categorical features. The source CRIC name and autonomous system number are each missing for 18.35\% of flows. The corresponding destination fields are each missing for 4.03\%, and application is missing for 0.71\%. The median $\Delta\mathrm{RTT}$ is 4.451 in the released target units, while the first and 99th percentiles are $-7.856$ and $15.323$. Appendix~\ref{app:eda} gives the feature counts, target distribution, and split summaries.
+In the raw extract, application is missing for 0.71\% of flows. Source and destination CRIC fields are missing for 18.35\% and 4.03\%, so we omit them. Protocol has one observed value and is also omitted. The current input has eight numerical and seven categorical features. The raw $\Delta\mathrm{RTT}$ has a median of 4.451. Its standard deviation rises from 81.50 in training to 228.50 in the test period. In an eligible training sample, median $\Delta\mathrm{RTT}$ also varies across start-RTT deciles. Appendix~\ref{app:eda} gives the distributions and the zero end-RTT exclusions.
 
-\section{Data Preparation}
+We use the signed log of start RTT, log-transformed ports, and cyclic UTC time features as numerical inputs. The categorical inputs are IP prefixes, application, experiment, activity ID, IP version, and hostname. We selected one prefix length per IP version in a preliminary ablation using training and validation data. Of the seven pairs tested, IPv4 /16 and IPv6 /24 had the lowest validation MAE on the sample. We use these lengths for source and destination addresses in experiments that include IP-prefix features. Appendix~\ref{app:prefix-ablation} gives the candidate pairs, procedure, and reproduction steps.
 
-\subsection{Feature Construction}
-IP addresses can be grouped into network prefixes of different lengths. A shorter prefix groups more addresses and gives a broader network description. A longer prefix identifies a narrower network but creates more distinct categories.
-
-We selected one length per IP version in a preliminary ablation using training and validation data. Of the seven pairs tested, IPv4 /16 and IPv6 /24 had the lowest validation MAE on the sample. We use these lengths for source and destination addresses in experiments that include IP-prefix features. Appendix~\ref{app:prefix-ablation} gives the candidate pairs, procedure, and reproduction steps.
-
-% Add the other numeric and categorical features here.
-
-\subsection{Preprocessing and Leakage Controls}
-% Explain how training data sets numeric scales and category vocabularies.
-% Explain how the same preprocessing is applied to validation and test data.
-% Describe the checks that keep end-of-flow fields out of model inputs.
+We fit numerical medians, interquartile ranges, and category vocabularies on training flows, then apply them to validation and test flows. Missing or unseen categories get separate IDs.
 
 
 \section{Methods}
@@ -203,7 +189,7 @@ The selected MLP checkpoint was saved at epoch 4. It achieved a validation MAE o
 \section{Exploratory Feature Inventory}
 \label{app:eda}
 
-Tables~\ref{tab:eda-categories} and \ref{tab:eda-target} summarize all 67,244,519 raw flows before label eligibility rules. Distinct category counts are approximate.
+Tables~\ref{tab:eda-categories} and \ref{tab:eda-target} summarize all 67,244,519 raw flows before label eligibility rules. Distinct category counts are approximate. The current model omits the four CRIC fields and protocol listed in Table~\ref{tab:eda-categories}.
 
 \begin{table}[ht]
     \centering
@@ -253,6 +239,66 @@ Tables~\ref{tab:eda-categories} and \ref{tab:eda-target} summarize all 67,244,51
 \end{table}
 
 Across the raw training, validation, and test splits, target medians are 4.369, 4.435, and 4.716, while standard deviations are 81.50, 47.25, and 228.50. These summaries differ from the eligible rows used for model evaluation.
+
+Destination ports 1095 and 1094 account for 41,823,909 (62.20\%) and 12,934,416 (19.23\%) raw flows. The port numbers are not evenly distributed, so the current log transform may miss differences between common ports. We have not tested a categorical port input.
+
+We exclude 357,462 rows (0.53\%) with exact-zero end RTT. Table~\ref{tab:zero-end-application} gives their applications, and Table~\ref{tab:zero-end-site} gives their start-record destination sites. In the 320,675 FNAL rows, both final byte counters are zero. This is consistent with unavailable final socket statistics, so we treat zero end RTT as a suspect measurement. The site labels describe the start record and do not identify the client or server.
+
+\begin{table}[ht]
+    \centering
+    \caption{Raw rows excluded for exact-zero end RTT by application.}
+    \label{tab:zero-end-application}
+    \small
+    \begin{tabular}{lr}
+        \toprule
+        Application & Excluded rows \\
+        \midrule
+        xrdcp & 357,254 \\
+        alien.py/1.7.0 & 173 \\
+        http-put & 22 \\
+        cmsRun & 7 \\
+        JobWrapper & 5 \\
+        http-tpc & 1 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{table}[ht]
+    \centering
+    \caption{Raw rows excluded for exact-zero end RTT by start-record destination site.}
+    \label{tab:zero-end-site}
+    \small
+    \begin{tabular}{lr}
+        \toprule
+        Destination site & Excluded rows \\
+        \midrule
+        USCMS-FNAL-WC1 & 320,675 \\
+        Missing site label & 28,471 \\
+        CERN-PROD & 8,283 \\
+        GRIF & 24 \\
+        RAL-LCG2 & 7 \\
+        INFN-PISA & 1 \\
+        MIT\_CMS & 1 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Figure~\ref{fig:eda-start-rtt} uses 466,381 eligible training flows selected by a fixed hash of flow ID and start time. We kept hash values below 10 out of 1,000. The plot shows an association between start RTT and median $\Delta\mathrm{RTT}$, but other flow fields may also contribute to the pattern.
+
+\begin{figure}[ht]
+    \centering
+    \resizebox{\columnwidth}{!}{%
+    \begin{tikzpicture}[x=0.7cm,y=0.55cm]
+        \draw[->] (0.8,0) -- (10.7,0) node[right] {Start-RTT decile};
+        \draw[->] (1,0) -- (1,6.2) node[above] {Median $\Delta\mathrm{RTT}$};
+        \foreach \x in {1,4,7,10} {\draw (\x,0.08) -- (\x,-0.08) node[below] {\x};}
+        \foreach \y in {0,2,4,6} {\draw (1.08,\y) -- (0.92,\y) node[left] {\y};}
+        \draw[thick] plot coordinates {(1,0.918) (2,4.846) (3,5.135) (4,5.189) (5,4.706) (6,3.966) (7,0.6275) (8,1.351) (9,0.407) (10,0.438)};
+        \foreach \x/\y in {1/0.918,2/4.846,3/5.135,4/5.189,5/4.706,6/3.966,7/0.6275,8/1.351,9/0.407,10/0.438} {\fill (\x,\y) circle (1.7pt);}
+    \end{tikzpicture}}
+    \caption{Median RTT change by start-RTT decile in the eligible training sample. The plot shows an association, not a causal effect.}
+    \label{fig:eda-start-rtt}
+\end{figure}
 
 \section{Preliminary IP-Prefix Selection}
 \label{app:prefix-ablation}
