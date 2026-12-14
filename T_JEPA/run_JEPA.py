@@ -320,6 +320,9 @@ class JepaPipelineRunner:
             if split in expected_counts and loader.count != expected_counts[split]:
                 loader.close()
                 raise ValueError(f"Prepared {split} count does not match metadata")
+            if split == "validation" and loader.count == 0:
+                loader.close()
+                raise ValueError("Validation split must contain at least one row.")
             self.loaders[split] = loader
 
     def close(self) -> None:
