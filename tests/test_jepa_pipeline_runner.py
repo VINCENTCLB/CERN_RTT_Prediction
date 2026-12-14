@@ -106,4 +106,4 @@ def test_jepa_pipeline_with_one_train_and_one_val_flow(tmp_path: Path):
     runner = CheckedRunner(cfg)
     results = runner.run()
     assert results["rows"]["train"] == 1
-    assert results["rows"]["validation"] == 1    
+    assert results["rows"]["validation"] == 1

@@ -15,7 +15,7 @@ class JEPA(nn.Module):
     - target_encoder: EMA copy of context_encoder (no gradients) over all start-event tokens
     - predictor: predicts target-encoder latents for masked target column tokens
     - rtt_head: downstream regression head for predicting delta_rtt = end_rtt - start_rtt
-    
+
     parameters:
     - context_encoder: FlowVisionTransformer for visible start-event tokens
     - predictor: NetFlowTPredictor for predicting target-encoder latents
@@ -24,7 +24,7 @@ class JEPA(nn.Module):
     - total_steps: total training steps for cosine annealing (default None, no annealing)
     - loss_type: loss function for latent prediction ('smooth_l1' or 'mse')
     - huber_beta: beta parameter for smooth L1 loss (default 1.0)
-    - normalize_targets: whether to layer-normalize latents before loss (default True)  
+    - normalize_targets: whether to layer-normalize latents before loss (default True)
     - head_hidden_dim: hidden dimension for downstream regression head (default 128)
     """
 
@@ -52,7 +52,7 @@ class JEPA(nn.Module):
             f"num_tokens mismatch: context_encoder={context_encoder.num_tokens}"
             f" vs predictor={predictor.num_tokens}"
         )
-        
+
         if seed is not None:
             torch.manual_seed(seed)
             if torch.cuda.is_available():

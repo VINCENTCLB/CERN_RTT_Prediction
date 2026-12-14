@@ -18,8 +18,8 @@ selects flows with usable labels, which affects the population studied.
 uv run --locked python -m autoencoder.pretrain --config configs/ae_pretrain.yaml --data-dir data/full_mlp_16_24 --output-dir data/ae-pretrain-42 --seed 42
 ~~~
 
-Each flow has 11 categorical tokens followed by 8 numerical tokens. At the default
-mask ratio each row hides six columns. The encoder sees the remaining columns.
+Each flow has 7 categorical tokens followed by 8 numerical tokens. At the default
+mask ratio each row hides four columns. The encoder sees the remaining columns.
 The decoder reconstructs masked numerical values with squared error and categorical
 IDs with cross-entropy. Each hidden cell contributes once to the mean. Missing
 and unseen IDs are included as categories. Numeric values are already scaled.

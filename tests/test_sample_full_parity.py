@@ -283,7 +283,7 @@ def test_sample_and_full_preprocessing_match_for_same_flows(tmp_path: Path) -> N
             assert sun_row["src_prefix"] == "2001:d00::/24"
             assert int(sun_row["day_of_week_utc"]) == 0  # Sunday = 0 in DuckDB dow
 
-        
+
         sample_feat_df = JepaPipelineRunner._build_sample_features(
             ordered_sample_raw, split=split, dataset_dir=dataset_dir
         )
@@ -301,7 +301,7 @@ def test_sample_and_full_preprocessing_match_for_same_flows(tmp_path: Path) -> N
             .merge(full_split_df, on=join_cols, how="inner")
             .reset_index(drop=True)
         )
-        
+
         # Verify all derived columns match FeatureBuilder output exactly
         for col in ("split", "hour_utc", "day_of_week_utc", "src_prefix", "dst_prefix"):
             pd.testing.assert_series_equal(

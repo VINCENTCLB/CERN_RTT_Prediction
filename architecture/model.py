@@ -8,16 +8,16 @@ import torch.nn as nn
 # FLow Transformer congiguration
 
 
-# dimensions of the input token embeddings 
-FTRANSFORMER_EMBED_DIM = {'tiny': 96, 
-                              'small': 192, 
+# dimensions of the input token embeddings
+FTRANSFORMER_EMBED_DIM = {'tiny': 96,
+                              'small': 192,
                               'base': 768,
                               'large': 1024
                               }
 
 #number of attention heads in the transformer blocks
-FTRANSFORMER_ATTN_HEADS = {'tiny': 12, 
-                              'small': 12, 
+FTRANSFORMER_ATTN_HEADS = {'tiny': 12,
+                              'small': 12,
                               'base': 12,
                               'large': 16
                         }

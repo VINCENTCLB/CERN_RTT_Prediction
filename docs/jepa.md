@@ -13,7 +13,7 @@ The Firefly student flow dataset contains **67,244,519 reconstructed network flo
   * `splits.json`: Chronological UTC cutoffs targeting ~70% train (`train_end_inclusive = 2026-10-12T17:12:05.477960+00:00`, 47,071,163 rows), ~15% validation (`validation_end_inclusive = 2026-10-13T22:18:28.700870+00:00`, 10,086,678 rows), and ~15% test (strictly after the validation cutoff, 10,086,678 rows) while keeping equal-timestamp groups intact.
   * `manifest.json`: Records schema, version, creation time, validation results, and SHA-256 of `flows.parquet`.
 * **Start-event inputs vs. forbidden leakage**
-  * Allowed inputs: start-event metadata (`meta.src_ip`, `meta.dst_ip`, `meta.src_port`, `meta.dst_port`, `meta.protocol`, `meta.ip_version`, `meta.application`, `meta.experiment_name`, `meta.activity_id`, `meta.syslog.hostname`), UTC time features from `flow_start` (`hour_utc`, `day_of_week_utc`), `start_rtt` (once available), and CRIC enrichment (`meta.cric.src.name`, `meta.cric.dst.name`, `meta.cric.src.asn`, `meta.cric.dst.asn`) where available at prediction time.
+  * Allowed inputs: start-event metadata (`meta.src_ip`, `meta.dst_ip`, `meta.src_port`, `meta.dst_port`, `meta.protocol`, `meta.ip_version`, `meta.application`, `meta.experiment_name`, `meta.activity_id`, `meta.syslog.hostname`) and UTC time features from `flow_start` (`hour_utc`, `day_of_week_utc`), plus `start_rtt` once available. The current prepared feature set omits CRIC names and ASNs.
   * Forbidden inputs: `end_rtt`, `delta_rtt`, `flow_end`, derived flow duration, `endpoints_match`, `endpoints_reversed`, `start_fields_match`, and `flow_id` (identifier only).
 * **Phase split usage**
   * Phase 1 (Pretraining): Uses `train` (and optionally a validation slice for monitoring latent loss and collapse metrics) without requiring `delta_rtt` labels; never touches `test`.
@@ -86,7 +86,7 @@ Run all commands from the repository root
 Step 1 needs to be done only once by preprocess settings, since the data need to be preprocessed one time, after that its stored in the path/to/prepared/full
 
 ```bash
-# Step 1: Prepare full train, validation, and test Parquet files + preprocessor.json + preparation.json 
+# Step 1: Prepare full train, validation, and test Parquet files + preprocessor.json + preparation.json
 python -m MLP.prepare --dataset-dir path\to\student_dataset --output-dir path\to\prepared_full
 
 # Step 2: Run full JEPA workflow (Phase 1 pretraining -> Phase 2 fine-tuning/val -> Phase 3 test eval + plots)

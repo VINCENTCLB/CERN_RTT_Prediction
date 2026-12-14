@@ -131,7 +131,7 @@ class JepaPipelineRunner:
         self.model: JEPA | None = None
         self.loaders: dict[str, LabeledBatches] = {}
         self.plotter = JepaPlotter(self.output_dir / "plots") if config.save_plots else None
-        
+
     @staticmethod
     def _resolve_device(device_pref: str) -> torch.device:
         if device_pref == "auto":
@@ -244,7 +244,7 @@ class JepaPipelineRunner:
         if not cfg.use_sample_prep:
             FullDataPreparation(dataset_dir, prep_dir).run()
             return prep_dir
-        
+
         raw_sample_dir = self.output_dir / "raw_sample"
         if raw_sample_dir.exists() and any(raw_sample_dir.iterdir()):
             raise ValueError(f"Sample directory is not empty: {raw_sample_dir}")
@@ -304,7 +304,7 @@ class JepaPipelineRunner:
             if meta_path.exists()
             else {}
         )
-        
+
         self.close()
         splits = ("train", "validation")
         if self.config.include_test:
@@ -456,7 +456,7 @@ class JepaPipelineRunner:
                     f"Output directory '{self.output_dir}' already contains run artifacts; "
                     "choose a new output directory or pass resume=True"
                 )
-    
+
     def pretrain(self, log_dir: Path) -> list[dict]:
         """Phase 1: Self-supervised masked latent pretraining on train split."""
         assert self.model is not None
@@ -829,7 +829,7 @@ class JepaPipelineRunner:
             if best_epoch == epoch + 1:
                 self.save_checkpoint(best_path, best_epoch, best_mae)
             history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
-            # plot 
+            # plot
             if self.plotter is not None:
                 self.plotter.plot_finetuning(
                     history, best_epoch=best_epoch, freeze_encoder=cfg.freeze_encoder
@@ -844,7 +844,7 @@ class JepaPipelineRunner:
             raise ValueError(
                 "Cannot finalize evaluation without validation labels and a validation-selected best checkpoint."
             )
-            
+
         print(f"Best checkpoint saved at epoch {best_epoch} with MAE={best_mae:.4f}")
         best_epoch, _ = self.load_checkpoint(best_path)
 

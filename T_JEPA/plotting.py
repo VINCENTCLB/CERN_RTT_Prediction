@@ -9,7 +9,7 @@ class JepaPlotter:
     def __init__(self, plots_dir: Path):
         self.plots_dir = Path(plots_dir)
         self.plots_dir.mkdir(parents=True, exist_ok=True)
-        
+
     @staticmethod
     def _import_pyplot():
         try:

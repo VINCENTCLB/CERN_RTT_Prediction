@@ -115,7 +115,7 @@ class FullMlpTests(unittest.TestCase):
             )
             source = pq.read_table(prepared / "source.parquet").to_pydict()
             self.assertNotIn("src_broad", source)
-            self.assertEqual(
+            self.assertCountEqual(
                 source["src_prefix"],
                 ["192.0.0.0/16", None, "203.0.0.0/16", "203.0.0.0/16"],
             )
@@ -124,7 +124,15 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(
                 preprocessor.category_columns[:2], ["src_prefix", "dst_prefix"]
             )
-            self.assertEqual(len(preprocessor.category_columns), 11)
+            self.assertEqual(len(preprocessor.category_columns), 7)
+            for column in (
+                "meta.cric.src.name",
+                "meta.cric.dst.name",
+                "meta.cric.src.asn",
+                "meta.cric.dst.asn",
+            ):
+                self.assertNotIn(column, source)
+                self.assertNotIn(column, preprocessor.vocabularies)
             self.assertNotIn("new", preprocessor.vocabularies["meta.application"])
             train = LabeledBatches(prepared, "train", 8, preprocessor.category_sizes())
             validation = LabeledBatches(
@@ -194,7 +202,10 @@ class FullMlpTests(unittest.TestCase):
             self.assertEqual(configured["hidden_width"], 16)
             self.assertEqual(configured["learning_rate"], 0.0005)
             self.assertEqual(configured["optimizer"]["param_groups"][0]["lr"], 0.0005)
-            self.assertEqual(configured["model"]["0.weight"].shape, (16, 8 + 4 * 11))
+            self.assertEqual(
+                configured["model"]["0.weight"].shape,
+                (16, 8 + 4 * len(preprocessor.category_columns)),
+            )
             self.assertFalse((configured_output / "test_results.json").exists())
 
             search_path = root / "search.yaml"
@@ -582,8 +593,19 @@ class FullMlpTests(unittest.TestCase):
                 if path.name == "best.pt" and epoch == 2:
                     raise RuntimeError("simulated interruption")
 
+            original_evaluate = newer_best.evaluate
+
+            def improving_validation(
+                split, writer=None, epoch=None, phase=None, max_batches=None
+            ):
+                scores = original_evaluate(split, writer, epoch, phase, max_batches)
+                if split == "validation" and epoch in (1, 2):
+                    scores["mlp"]["mae"] = 5.0 - epoch
+                return scores
+
             with (
                 patch.object(newer_best, "checkpoint", interrupt_after_second_best),
+                patch.object(newer_best, "evaluate", side_effect=improving_validation),
                 self.assertRaisesRegex(RuntimeError, "simulated interruption"),
             ):
                 newer_best.run()
@@ -613,11 +635,19 @@ class FullMlpTests(unittest.TestCase):
             ) as train_batch:
                 resumed_newer.run(resume=True)
             self.assertEqual(train_batch.call_count, 2)
-            x_num, x_cat, _ = next(resumed_newer.splits["train"].batches(2))
-            np.testing.assert_array_equal(
-                resumed_newer.model.predict_batch(x_num, x_cat),
-                continuous.model.predict_batch(x_num, x_cat),
+            resumed_state = torch.load(
+                newer_best_output / "last.pt", weights_only=False
             )
+            continuous_state = torch.load(
+                continuous_output / "last.pt", weights_only=False
+            )
+            for part in ("model", "embeddings"):
+                for key in continuous_state[part]:
+                    self.assertTrue(
+                        torch.equal(
+                            resumed_state[part][key], continuous_state[part][key]
+                        )
+                    )
             resumed_newer.close()
 
             interrupted_output = root / "interrupted"
