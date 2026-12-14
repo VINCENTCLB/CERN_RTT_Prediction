@@ -4,8 +4,7 @@
 \usepackage{graphicx}
 \usepackage{amsmath}
 \usepackage{booktabs}
-\usepackage{hyperref}
-\usepackage{float}
+\quad
 \usepackage{xcolor}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,calc}
@@ -91,8 +90,26 @@ Before training, we center the target by the training median and scale it by the
 
 \subsection{Masked Autoencoder}
 
-The masked autoencoder learns from flow features by hiding selected fields and reconstructing their values.
-\todo{}
+The masked autoencoder learns to reconstruct hidden flow
+features without using $\Delta\mathrm{RTT}$ labels. For
+each flow, we randomly select fields to hide. We round
+30\% of the field count to the nearest integer, with ties
+to even. This masks six of the 19 fields in our pilot and
+would mask four of the 15 fields in Section~\ref{sec:eda}.
+
+The Transformer encodes only the visible feature tokens.
+We average the resulting vectors and pass them to a
+decoder with a shared hidden layer. A linear head predicts
+scaled numerical values, and a separate classifier predicts
+each categorical field. We average the loss over masked
+entries only, using squared error for numerical values
+and cross-entropy for categorical values.
+
+For RTT prediction, we freeze the encoder and replace
+the decoder with a regression head. We encode all fields
+without masking and average the token representations.
+The head maps this vector to the scaled $\Delta\mathrm{RTT}$
+target. We train only the head using $L_1$ loss.
 
 \subsection{JEPA-Style Model}
 
@@ -129,7 +146,9 @@ Let $y_i$ be the observed $\Delta\mathrm{RTT}$ for flow $i$, and let $\hat{y}_i$
 \[
 \mathrm{MAE}
 = \frac{1}{N}\sum_{i=1}^{N}|\hat{y}_i-y_i|,
-\qquad
+\usepackage{float}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
 \mathrm{RMSE}
 = \sqrt{\frac{1}{N}\sum_{i=1}^{N}(\hat{y}_i-y_i)^2}.
 \]
@@ -137,20 +156,61 @@ Lower values indicate better predictions. RMSE gives more weight to large errors
 
 For both the MLP and the JEPA-style model (during finetuning), we use validation MAE to select the best settings and report both metrics on the test split (inference).
 
-For the masked autoencoder, we use the reconstruction loss on the validation split to select the best settings. \todo{Kora, please confirm how you evaluate the masked autoencoder.}
+For the masked autoencoder, we keep the same validation
+masks across epochs and select the pretrained encoder with
+the lowest validation reconstruction loss. We then select
+the regression head with the lowest validation MAE for
+$\Delta\mathrm{RTT}$. We compute MAE and RMSE from the same
+checkpoint after converting predictions back to the
+original RTT scale. In the pilot, all three runs selected
+pretraining epoch 3. For seeds 42, 43 and 44, the selected
+regression epochs were 8, 7 and 8, respectively.
+
 \subsection{MLP Hyperparameter Tuning}
 
 We tuned the MLP with Optuna over 12 trials, selecting hyperparameters by validation mean absolute error (MAE). We selected the trial with the lowest validation MAE, evaluated its best checkpoint once on the held-out test set, and give the search space and training settings in Appendix~\ref{app:mlp-tuning}.
 
 \subsection{Comparison Protocol}
-% Specify the exact rows and features used for each comparison.
-% Explain when the test split is evaluated.
-% Identify any exploratory runs that use a different sample.
+In the three-model pilot, we used the same 1,024 training
+flows and 256 validation flows for each model, with seeds
+42, 43 and 44. The pilot retained the four CRIC fields
+omitted in Section~\ref{sec:eda}, giving eight numerical
+and eleven categorical inputs. We used the same validation
+flows for checkpoint selection and model comparison.
+We reserved the test split for final evaluation.
 
 \section{Results}
 \subsection{Predictive Performance}
 
-The selected MLP checkpoint was saved at epoch 4. It achieved a validation MAE of 1.7008. Table~\ref{tab:predictive-performance} shows the available test results on 10,086,493 eligible flows. \todo{}
+The MLP achieved its lowest validation MAE of 1.7008 at
+epoch 4. On the 10,086,493 eligible test flows, it reduced
+MAE by 25.6\% relative to the training-median baseline,
+but its RMSE was slightly higher
+(Table~\ref{tab:predictive-performance}).
+
+\begin{table}[H]
+    \centering
+    \caption{Test errors in the original RTT units.
+    Dashes indicate unavailable test scores.}
+    \label{tab:predictive-performance}
+    \small
+    \begin{tabular}{lrr}
+        \toprule
+        Model & MAE & RMSE \\
+        \midrule
+        Zero change & 6.4416 & 228.5772 \\
+        Training median & 5.2358 & \textbf{228.5092} \\
+        Supervised MLP & \textbf{3.8946} & 228.6438 \\
+        Masked autoencoder & --- & --- \\
+        T-JEPA & --- & --- \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Held-out scores for the masked autoencoder and T-JEPA are
+still pending. The validation experiments below cannot
+establish how these models rank on the test set.
+```
 
 \begin{table}[H]
     \centering
@@ -179,6 +239,27 @@ The selected MLP checkpoint was saved at epoch 4. It achieved a validation MAE o
 % Summarize the prefix study and any regularization experiments.
 % Keep full settings and tables in the appendix.
 % Label small prototype runs as preliminary.
+
+\textbf{Three-model pilot.}
+The supervised MLP had the lowest validation MAE for
+each of the three seeds (mean 1.999). The masked
+autoencoder had a lower mean MAE than T-JEPA (2.191
+versus 2.268), while T-JEPA had a lower mean RMSE
+(5.978 versus 6.082). These results describe one small
+validation sample (Table~\ref{tab:pilot-models}).
+
+\textbf{T-JEPA width and depth.}
+In an earlier experiment, we compared nine encoder
+configurations over ten seeds each. The one-layer encoder
+with 96-dimensional embeddings had the lowest mean MAE
+(1.8213). Reducing the width to 48 cut the encoder
+parameter count by 65.1\% and gave the lowest mean RMSE
+(2.6688 versus 2.6720). The RMSE gap of 0.0032 was
+smaller than either model's standard deviation across
+seeds. The two experiments
+used different validation flows and target encoder update
+schedules, so we compare scores only within each
+experiment (Table~\ref{tab:pilot-width-depth}).
 
 \section{Discussion}
 \subsection{Answer to the Research Question}
@@ -417,6 +498,92 @@ Trial 2 had the lowest validation MAE at 1.7008. Its best checkpoint was saved a
 
 \section{Reproducibility}
 
-How to reproduce our experiments, basically write our readme here?
+\subsection{Three-Model Validation Pilot}
+
+We used \href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/tree/70bf6abf6c73f54a8df772bc1b9202b46f1a9cf4}{revision \texttt{70bf6ab}}. We hashed each flow ID
+and start time with seed 42 for training and 43 for
+validation. From hashes divisible by 1,000, we took
+the first 1,024 eligible training flows and 256 validation
+flows in hash order. We fitted preprocessing on the
+training sample.
+
+The MLP had 32 hidden units. The autoencoder used one
+layer with 32-dimensional tokens and four attention heads,
+a 64-unit decoder and a 32-unit regression head. T-JEPA
+used a two-layer encoder of width 96 and a two-layer
+predictor of width 48. After three pretraining epochs at
+a learning rate of 0.001, we froze both models' encoders
+for regression, using the target encoder for T-JEPA.
+
+We used batches of 128 and up to eight supervised epochs,
+stopping after three epochs without a lower validation
+MAE. We used AdamW at 0.003 for the autoencoder head
+and a learning rate of 0.001 for the MLP and T-JEPA head.
+
+\begin{table}[H]
+\centering
+\caption{Validation errors on 256 shared flows.
+Values are means $\pm$ sample standard deviations
+over seeds 42, 43 and 44.}
+\label{tab:pilot-models}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Model & MAE & RMSE \\
+\midrule
+MLP & $\mathbf{1.999} \pm 0.023$ & $\mathbf{5.929} \pm 0.042$ \\
+Masked AE & $2.191 \pm 0.076$ & $6.082 \pm 0.040$ \\
+T-JEPA & $2.268 \pm 0.057$ & $5.978 \pm 0.030$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{T-JEPA Width and Depth}
+
+We varied encoder width and depth across seeds 42--51.
+We fixed the encoder at 12 heads and the predictor at
+two layers of width 48 with four heads. We used batches
+of 128, three pretraining epochs and up to eight epochs
+to fit the head on the frozen target encoder. Both
+learning rates were 0.001.
+
+The earlier experiment used the same sample sizes but
+sampling seed 42 for both splits. It updated the target
+encoder before the optimizer step. The three-model
+pilot updated it after the step. We provide
+\href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/tree/2d9e4e7f70ba8cd60bfd4d9f3561704063d572c9/results}{per-seed results}
+for each experiment.
+
+\begin{table}[H]
+\centering
+\caption{T-JEPA validation errors by embedding width
+and encoder depth. Values are means $\pm$ sample
+standard deviations over ten seeds.}
+\label{tab:pilot-width-depth}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}rrcc@{}}
+\toprule
+Width & Layers & MAE & RMSE \\
+\midrule
+24 & 1 & $1.9601 \pm 0.0673$ & $2.7413 \pm 0.0540$ \\
+24 & 2 & $1.9826 \pm 0.0737$ & $2.7825 \pm 0.0401$ \\
+24 & 3 & $1.9578 \pm 0.1210$ & $2.7449 \pm 0.0719$ \\
+\addlinespace[2pt]
+48 & 1 & $1.8482 \pm 0.0694$ & $\mathbf{2.6688} \pm 0.0524$ \\
+48 & 2 & $1.8969 \pm 0.0417$ & $2.7245 \pm 0.0344$ \\
+48 & 3 & $1.8929 \pm 0.0355$ & $2.6996 \pm 0.0412$ \\
+\addlinespace[2pt]
+96 & 1 & $\mathbf{1.8213} \pm 0.0538$ & $2.6720 \pm 0.0564$ \\
+96 & 2 & $1.8685 \pm 0.0677$ & $2.6882 \pm 0.0659$ \\
+96 & 3 & $1.8933 \pm 0.0611$ & $2.7071 \pm 0.0449$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The one-layer encoders had 64,032 parameters at width
+48 and 183,360 at width 96, including feature embeddings
+but excluding the predictor and regression head.
 
 \end{document}
