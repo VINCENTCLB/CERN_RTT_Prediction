@@ -16,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from processing.preprocessor import FullPreprocessor
+from T_JEPA.batch_JEPA import new_pair_metadata
 from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
 
 
@@ -56,11 +57,12 @@ def _write_prepared_cache(
     counts = {}
     for split, n_rows in (("train", 8), ("validation", validation_rows), ("test", 4)):
         counts[split] = n_rows
+        metadata = new_pair_metadata(split)
         row_ids = pa.array(np.arange(n_rows, dtype=np.int64))
         x_num = rng.normal(size=(n_rows, num_features)).astype(np.float32)
         x_cat = rng.integers(0, 4, size=(n_rows, num_cats), dtype=np.int64)
 
-        with pq.ParquetWriter(cache_dir / f"{split}_features.parquet", feat_schema) as fw:
+        with pq.ParquetWriter(cache_dir / f"{split}_features.parquet", feat_schema.with_metadata(metadata)) as fw:
             fw.write_table(
                 pa.table({
                     "row_id": row_ids,
@@ -75,7 +77,7 @@ def _write_prepared_cache(
 
         if split != "validation" or include_validation_targets:
             y = rng.normal(loc=10.0, scale=5.0, size=(n_rows,)).astype(np.float64)
-            with pq.ParquetWriter(cache_dir / f"{split}_targets.parquet", tgt_schema) as tw:
+            with pq.ParquetWriter(cache_dir / f"{split}_targets.parquet", tgt_schema.with_metadata(metadata)) as tw:
                 tw.write_table(pa.table({"row_id": row_ids, "y": pa.array(y, type=pa.float64())}))
 
     (cache_dir / "preparation.json").write_text(
