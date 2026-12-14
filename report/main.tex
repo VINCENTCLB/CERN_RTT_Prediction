@@ -36,7 +36,7 @@ Aurore Ruobing Zhang\\
 
 \section{Introduction}
 
-Round-trip time (RTT) can change during a network flow. Predicting this change could help us understand how network delay develops. The model must use information available when the start RTT is observed. End-of-flow measurements define the target, but they are unavailable at prediction time.
+Round-trip time (RTT) can change during a network flow. Predicting this change could help us understand the network traffic and how network delay develops. The model must use information available when the start RTT is observed. End-of-flow measurements define the target, but they are unavailable at prediction time.
 
 Self-supervised learning can learn from flow features without using RTT labels during pretraining. A masked autoencoder reconstructs hidden feature values. A JEPA-style model predicts representations of hidden features. These different training objectives lead to our central question:
 
@@ -51,7 +51,7 @@ To answer this question, we use a Firefly telemetry dataset with chronological t
 \section{Background}
 
 \subsection{Self-Supervised Learning for Tabular Data}
-
+end
 Self-supervised learning (SSL) uses records without task labels to learn representations for later prediction. We reviewed methods that compare two views of a record and methods that reconstruct changed values.
 
 SCARF creates a second view by replacing selected values with values from the same columns \cite{scarf}. It trains the representations of the two views to agree. In network flows, this replacement could create combinations of features that do not occur in real traffic. Hosts with many flows could also have more influence if we sample flows without limits.
@@ -73,13 +73,13 @@ After the start RTT is observed, we predict the change in RTT:
 \Delta\mathrm{RTT}
 = \mathrm{RTT}_{\mathrm{end}}-\mathrm{RTT}_{\mathrm{start}}.
 \]
-End RTT, flow end time, and other end-of-flow fields are used to construct or validate labels. They are excluded from the model inputs.
+End RTT, flow end time, and other end-of-flow fields are used to construct or validate labels. They are excluded from the model inputs to prevent data leakage.
 
 \subsection{Chronological Data Splits}
 The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records.
 
 \subsection{Data Quality and Label Eligibility}
-The eligibility rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. The physical unit of the RTT values ... \todo{Need confirmation with Carmen if they are in seconds?}
+The eligibility rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. RTT values physical unit depends on the telemetry source.  \todo{Need confirmation with Carmen if they are in seconds?}
 
 \section{Data Preparation}
 
