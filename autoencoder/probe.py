@@ -114,6 +114,7 @@ def train(data_dir, pretrained, output_dir, config, seed, device):
                     "seed": seed,
                     "best_epoch": epoch,
                     "split": "validation",
+                    "pair_id": validation.pair_id,
                     "preprocessor_hash": state["preprocessor_hash"],
                 }
                 checkpoint = {
@@ -147,10 +148,12 @@ def evaluate(data_dir, checkpoint, split, device):
     head.load_state_dict(state["head"])
     with _open(data_dir, prep, split) as data:
         metrics = _score(data, model, head, prep, config["batch_size"], device)
+        pair_id = data.pair_id
     return {
         **metrics,
         "seed": state["seed"],
         "split": split,
+        "pair_id": pair_id,
         "best_epoch": state["best_epoch"],
         "preprocessor_hash": state["preprocessor_hash"],
     }

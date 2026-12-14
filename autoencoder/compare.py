@@ -26,12 +26,16 @@ def compare(candidate, reference, seeds):
     left, right = index(candidate, seeds), index(reference, seeds)
     signature = set()
     for row in candidate + reference:
-        signature.add((row["split"], row["rows"], row["preprocessor_hash"]))
+        pair_id = row.get("pair_id")
+        if not pair_id:
+            raise ValueError("Missing pair_id. Score the checkpoint again on the shared prepared split.")
+        signature.add((row["split"], row["rows"], row["preprocessor_hash"], pair_id))
     if len(signature) != 1:
-        raise ValueError("Different splits, row counts or preprocessing states")
+        raise ValueError("Results use different prepared files, splits, row counts or preprocessing states")
     differences = [left[s]["mae"] - right[s]["mae"] for s in seeds]
     return {
         "split": left[seeds[0]]["split"],
+        "pair_id": left[seeds[0]]["pair_id"],
         "rows": left[seeds[0]]["rows"],
         "candidate_minus_reference_mae": dict(zip(seeds, differences)),
         "mean_difference": mean(differences),

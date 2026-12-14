@@ -10,6 +10,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from processing.prepared_files import new_pair_metadata
 from tiny_jepa.streaming_flows import iter_batches, iter_labeled_candidates
 from tiny_jepa.preprocessor import CATEGORICAL_FEATURES, NUMERIC_FEATURES, FlowPreprocessor
 
@@ -28,8 +29,9 @@ def write_split(root, dataset_dir, prep, split, name, *, supervised, max_rows,
     count = 0
     reasons = Counter()
     groups = Counter()
-    feature_writer = pq.ParquetWriter(feature_path, FEATURE_SCHEMA)
-    target_writer = pq.ParquetWriter(target_path, TARGET_SCHEMA) if supervised else None
+    metadata = new_pair_metadata(name)
+    feature_writer = pq.ParquetWriter(feature_path, FEATURE_SCHEMA.with_metadata(metadata))
+    target_writer = pq.ParquetWriter(target_path, TARGET_SCHEMA.with_metadata(metadata)) if supervised else None
     try:
         if supervised:
             batches = iter_labeled_candidates(dataset_dir, split, batch_size, max_rows=max_rows,

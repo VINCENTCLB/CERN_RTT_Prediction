@@ -10,6 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 
+from processing.prepared_files import new_pair_metadata
 from tiny_jepa.preprocessor import FlowPreprocessor
 from tiny_jepa import run as runner
 
@@ -29,19 +30,23 @@ class RunTinyTests(unittest.TestCase):
             data.mkdir()
             prep.save(data / 'preprocessor.json')
 
+            pairs = {name: new_pair_metadata(name) for name in ("train_ssl", "train", "validation")}
+
             def features(name, subset):
                 transformed = prep.transform(subset)
                 table = pa.table({'row_id': pa.array(range(len(subset)), type=pa.int64()),
                                   'x_num': pa.array(transformed['x_num'].tolist(), type=pa.list_(pa.float32(), 6)),
                                   'x_cat': pa.array(transformed['x_cat'].tolist(), type=pa.list_(pa.int64(), 4))})
-                pq.write_table(table, data / name)
+                tags = pairs[name.removesuffix("_features.parquet")]
+                pq.write_table(table.replace_schema_metadata(tags), data / name)
 
             def targets(name, size, reverse=False):
                 indices = list(range(size))
                 if reverse:
                     indices.reverse()
                 pq.write_table(pa.table({'row_id': pa.array(indices, type=pa.int64()),
-                                         'y': pa.array([float(i % 5 - 2) for i in indices], type=pa.float64())}), data / name)
+                                         'y': pa.array([float(i % 5 - 2) for i in indices], type=pa.float64())},
+                                        metadata=pairs[name.removesuffix('_targets.parquet')]), data / name)
 
             features('train_ssl_features.parquet', rows)
             features('train_features.parquet', rows[:16])

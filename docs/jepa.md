@@ -46,7 +46,8 @@ Tabular flow records are unordered columns rather than 2D image patches, so 2D v
 1. **Phase 1 — Self-supervised pretraining (`pretrain_step` + `update_target_encoder`)**:
    * Runs `target_encoder` (`copy.deepcopy(context_encoder)`, `requires_grad = False`, `eval()`) with `masks=None` under `torch.no_grad()` over all start-event tokens and gathers `z_tgt` at `tgt_masks`.
    * Runs `context_encoder` with gradients on `ctx_masks` to get `z_ctx`, predicts `z_pred = predictor(z_ctx, ctx_masks, tgt_masks)`, optionally LayerNorm-normalizes `z_pred` and `z_tgt`, computes `smooth_l1`, `mse`, or `l1` loss, updates `context_encoder` + `predictor` via optimizer, and updates `target_encoder` via EMA: $\bar{\theta} \leftarrow \tau\bar{\theta} + (1-\tau)\theta$ (with optional cosine annealing from `ema_tau` to `ema_tau_end`).
-   * Computes anti-collapse metrics (`feat_std` and singular-value entropy `effective_rank`) via `compute_collapse_metrics`.
+   * Each optimizer step updates the context encoder first. The target encoder then takes its exponential moving average of the updated weights.
+   * The collapse metrics (`feat_std` and `effective_rank`) measure variation across the mean-pooled flow embeddings used for RTT prediction.
 2. **Phase 2 — Downstream $\Delta\text{RTT}$ probing / fine-tuning (`encode_flow` + `finetune_step`)**:
    * Encodes all start-event tokens (`masks=None`) using `target_encoder` or `context_encoder` (`use_target_encoder`), mean-pools across tokens to `(B, embed_dim)`, and passes the representation through `rtt_head` (`LayerNorm -> Linear(embed_dim, head_hidden_dim) -> GELU -> Linear(head_hidden_dim, 1)`) against normalized `delta_rtt` (`(y - target_center) / target_scale`).
    * Supports either **frozen-encoder probing** (`freeze_encoder=True`, updating `rtt_head`) or **unfrozen fine-tuning** (`freeze_encoder=False`, updating both `rtt_head` and the selected encoder).
@@ -69,6 +70,13 @@ Tabular flow records are unordered columns rather than 2D image patches, so 2D v
 | — | — | `loss_type` (`smooth_l1`, `mse`, `l1`), `huber_beta`, `normalize_targets`, `log_collapse_every` | — | — |
 
 * **Early stopping & diagnostics (`JepaPlotter`)**: Use early stopping primarily in Phase 2 (especially when unfreezing the encoder) while saving `best.pt` and `last.pt` separately; monitor Phase 1 collapse metrics (`feat_std`, `effective_rank`) rather than aggressively early-stopping pretraining, and never tune or stop on `test`. Plots written to `<output_dir>/plots/` are `phase1_pretraining.png`, `phase2_finetuning.png`, and `phase3_inference_baselines.png`.
+
+On an interrupted run, repeat the original command with `--resume` and the same output directory.
+The runner reuses the completed preparation. If a downstream epoch finished, `last.pt`
+restores its model, optimizer, PyTorch RNG and validation history, including the early-stopping
+counter derived from the best epoch. If training stopped before the first downstream checkpoint,
+the runner replays pretraining from the configured seed. Older weights-only checkpoints can
+still be used for scoring. Continuing training from them requires a new run.
 
 ---
 

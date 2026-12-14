@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import uuid
 from pathlib import Path
 
 import duckdb
@@ -11,6 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from processing.feature_builder import FeatureBuilder
+from processing.prepared_files import new_pair_metadata
 from processing.preprocessor import FullPreprocessor
 
 
@@ -53,10 +53,7 @@ class FullDataPreparation:
             for split in splits:
                 feature_path = self.output_dir / f"{split}_features.parquet"
                 target_path = self.output_dir / f"{split}_targets.parquet"
-                pair_metadata = {
-                    b"pair_id": uuid.uuid4().hex.encode(),
-                    b"split": split.encode(),
-                }
+                pair_metadata = new_pair_metadata(split)
                 writers[split] = (
                     pq.ParquetWriter(
                         feature_path, feature_schema.with_metadata(pair_metadata)

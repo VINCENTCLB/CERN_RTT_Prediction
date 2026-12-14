@@ -8,6 +8,7 @@ import pyarrow.parquet as pq
 import torch
 
 from autoencoder.pretrain import train
+from processing.prepared_files import new_pair_metadata
 from processing.preprocessor import FullPreprocessor
 
 
@@ -32,7 +33,8 @@ class FeatureOnlyTest(unittest.TestCase):
                 }
             )
             for split in ("train", "validation"):
-                pq.write_table(features, root / f"{split}_features.parquet")
+                pq.write_table(features.replace_schema_metadata(new_pair_metadata(split)),
+                               root / f"{split}_features.parquet")
             config = {
                 "epochs": 1,
                 "batch_size": 2,

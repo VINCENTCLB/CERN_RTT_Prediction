@@ -11,6 +11,7 @@ import pyarrow.parquet as pq
 import torch
 from torch import nn
 
+from processing.prepared_files import check_labeled_pair, check_split
 from tiny_jepa.model import TinyJEPA
 from tiny_jepa.preprocessor import FlowPreprocessor, NUMERIC_FEATURES
 
@@ -50,31 +51,37 @@ def feature_batch(batch, num_features, cardinalities):
 
 
 def read_features(path, batch_size, num_features, cardinalities):
-    for batch in pq.ParquetFile(path).iter_batches(batch_size=batch_size):
-        yield feature_batch(batch, num_features, cardinalities)
+    split = Path(path).name.removesuffix('_features.parquet')
+    with pq.ParquetFile(path) as features:
+        check_split(split, features.metadata)
+        for batch in features.iter_batches(batch_size=batch_size):
+            yield feature_batch(batch, num_features, cardinalities)
 
 
 def read_labeled(feature_path, target_path, batch_size, num_features, cardinalities):
-    feature_batches = pq.ParquetFile(feature_path).iter_batches(batch_size=batch_size)
-    target_batches = pq.ParquetFile(target_path).iter_batches(batch_size=batch_size)
-    for feature, target in zip_longest(feature_batches, target_batches):
-        if feature is None or target is None:
-            raise ValueError('Feature and target batches differ in length')
-        if set(target.schema.names) != {'row_id', 'y'}:
-            raise ValueError('Target file must contain only row_id and y')
-        if target.schema.field('row_id').type != pa.int64() or target.schema.field('y').type != pa.float64():
-            raise ValueError('Target row_id must be int64 and y must be float64')
-        row_ids, x_num, x_cat = feature_batch(feature, num_features, cardinalities)
-        label = target.to_pydict()
-        if row_ids != label['row_id']:
-            raise ValueError('Feature and target row_id values do not align')
-        try:
-            y = np.asarray(label['y'], dtype=np.float64)
-        except (TypeError, ValueError) as exc:
-            raise ValueError('Target values must be numeric and non-null') from exc
-        if not np.isfinite(y).all():
-            raise ValueError('Non-finite target values')
-        yield row_ids, x_num, x_cat, y
+    split = Path(feature_path).name.removesuffix('_features.parquet')
+    with pq.ParquetFile(feature_path) as features, pq.ParquetFile(target_path) as targets:
+        check_labeled_pair(split, features.metadata, targets.metadata)
+        feature_batches = features.iter_batches(batch_size=batch_size)
+        target_batches = targets.iter_batches(batch_size=batch_size)
+        for feature, target in zip_longest(feature_batches, target_batches):
+            if feature is None or target is None:
+                raise ValueError('Feature and target batches differ in length')
+            if set(target.schema.names) != {'row_id', 'y'}:
+                raise ValueError('Target file must contain only row_id and y')
+            if target.schema.field('row_id').type != pa.int64() or target.schema.field('y').type != pa.float64():
+                raise ValueError('Target row_id must be int64 and y must be float64')
+            row_ids, x_num, x_cat = feature_batch(feature, num_features, cardinalities)
+            label = target.to_pydict()
+            if row_ids != label['row_id']:
+                raise ValueError('Feature and target row_id values do not align')
+            try:
+                y = np.asarray(label['y'], dtype=np.float64)
+            except (TypeError, ValueError) as exc:
+                raise ValueError('Target values must be numeric and non-null') from exc
+            if not np.isfinite(y).all():
+                raise ValueError('Non-finite target values')
+            yield row_ids, x_num, x_cat, y
 
 
 def check_unique(batches):
