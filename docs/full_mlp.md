@@ -66,10 +66,9 @@ The tuning script runs one trial at a time and selects the lowest validation
 MAE. Each trial directory contains its config, checkpoint, and score. The
 study saves its state in `study.log`. If a full-data run stops, repeat the
 same command with the same output directory. It resumes an unfinished trial
-from `last.pt`, then runs the remaining trials. If `last.pt` does not exist yet,
-it restarts that trial and keeps any partial `best.pt` as a backup. Use one
-tuning process per output directory. Keep the data, configs, seed, and device
-the same.
+from the checkpoint with the latest saved epoch.
+It then runs the remaining trials. Use one tuning process per output directory.
+Keep the data, configs, seed, and device the same.
 When the study finishes, it writes `best_config.yaml` and `summary.json`.
 It does not open the test files. Use `best_config.yaml` with `MLP.train` for
 each final seed, in a new output directory for each run.
@@ -84,8 +83,13 @@ uv run --locked python -m MLP.train --config configs/mlp.yaml --seed 42 --device
 ```
 
 The program restores the model, optimizer, epoch history, and PyTorch random
-state from `last.pt`. It can restore the history even if `history.json` is
-incomplete. Resume on the same device for consistent behavior.
+state from the checkpoint with the latest saved epoch. This can be `best.pt`
+when `last.pt` is missing or older. It can restore the history even if
+`history.json` is incomplete. Use the original seed and batch size. Resume
+rejects different values. Resume on the same device for consistent behavior.
+
+Older checkpoints that do not record the seed and batch size cannot resume.
+Start a new run in a new output directory.
 
 ## Evaluate the test split
 

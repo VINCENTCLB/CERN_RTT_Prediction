@@ -314,25 +314,34 @@ class FullMlpTests(unittest.TestCase):
             first_epoch_tuning = MlpTuning(
                 prepared,
                 first_epoch_output,
-                config,
+                {**config, "epochs": 2},
                 {**search, "n_trials": 1},
                 seed=7,
                 device="cpu",
             )
+            save_checkpoint = FullMlpRun.checkpoint
+
+            def stop_after_first_best(run, path, epoch, best_mae, history=None):
+                save_checkpoint(run, path, epoch, best_mae, history)
+                if path.name == "best.pt" and epoch == 1:
+                    raise KeyboardInterrupt
+
             with (
-                patch.object(
-                    first_epoch_tuning, "train_trial", side_effect=KeyboardInterrupt
-                ),
+                patch.object(FullMlpRun, "checkpoint", stop_after_first_best),
                 self.assertRaises(KeyboardInterrupt),
             ):
                 first_epoch_tuning.run()
             first_trial_dir = first_epoch_output / "trial_000"
-            first_trial_dir.mkdir()
-            (first_trial_dir / "best.pt").write_bytes(b"partial checkpoint")
+            self.assertTrue((first_trial_dir / "best.pt").exists())
+            self.assertFalse((first_trial_dir / "last.pt").exists())
+            first_batch_log = first_trial_dir / "batches_epoch_1.csv"
+            first_batch_log.unlink()
             first_epoch_tuning.run()
+            self.assertFalse(first_batch_log.exists())
+            self.assertTrue((first_trial_dir / "batches_epoch_2.csv").exists())
             self.assertEqual(
-                (first_trial_dir / "interrupted_best.pt").read_bytes(),
-                b"partial checkpoint",
+                torch.load(first_trial_dir / "last.pt", weights_only=False)["epoch"],
+                2,
             )
             self.assertTrue((first_trial_dir / "results.json").exists())
 
@@ -487,6 +496,130 @@ class FullMlpTests(unittest.TestCase):
             continuous.run()
             continuous.close()
 
+            best_only_output = root / "best_only"
+            best_only = FullMlpRun(
+                prepared,
+                best_only_output,
+                epochs=3,
+                batch_size=1,
+                seed=42,
+                dropout=0.3,
+                patience=0,
+            )
+            save_checkpoint = best_only.checkpoint
+
+            def interrupt_after_best(path, epoch, best_mae, history=None):
+                save_checkpoint(path, epoch, best_mae, history)
+                if path.name == "best.pt" and epoch == 1:
+                    raise RuntimeError("simulated interruption")
+
+            with (
+                patch.object(best_only, "checkpoint", interrupt_after_best),
+                self.assertRaisesRegex(RuntimeError, "simulated interruption"),
+            ):
+                best_only.run()
+            best_only.close()
+            self.assertFalse((best_only_output / "last.pt").exists())
+            saved_best = torch.load(best_only_output / "best.pt", weights_only=False)
+            self.assertEqual(saved_best["seed"], 42)
+            self.assertEqual(saved_best["batch_size"], 1)
+            self.assertEqual(saved_best["history"][-1]["epoch"], 1)
+
+            legacy_output = root / "legacy"
+            legacy_output.mkdir()
+            legacy_state = saved_best.copy()
+            legacy_state.pop("seed")
+            legacy_state.pop("batch_size")
+            torch.save(legacy_state, legacy_output / "best.pt")
+            legacy_run = FullMlpRun(
+                prepared, legacy_output, epochs=3, batch_size=1, seed=42, dropout=0.3
+            )
+            with self.assertRaisesRegex(ValueError, "lacks saved seed or batch size"):
+                legacy_run.run(resume=True)
+            legacy_run.close()
+
+            wrong_seed = FullMlpRun(
+                prepared, best_only_output, epochs=3, batch_size=1, seed=43, dropout=0.3
+            )
+            with self.assertRaisesRegex(ValueError, "Checkpoint seed"):
+                wrong_seed.run(resume=True)
+            wrong_seed.close()
+
+            resumed_best = FullMlpRun(
+                prepared,
+                best_only_output,
+                epochs=3,
+                batch_size=1,
+                seed=42,
+                dropout=0.3,
+                patience=0,
+            )
+            resumed_best.run(resume=True)
+            x_num, x_cat, _ = next(resumed_best.splits["train"].batches(2))
+            np.testing.assert_array_equal(
+                resumed_best.model.predict_batch(x_num, x_cat),
+                continuous.model.predict_batch(x_num, x_cat),
+            )
+            self.assertEqual(
+                json.loads((best_only_output / "results.json").read_text())["seed"], 42
+            )
+            resumed_best.close()
+
+            newer_best_output = root / "newer_best"
+            newer_best = FullMlpRun(
+                prepared,
+                newer_best_output,
+                epochs=3,
+                batch_size=1,
+                seed=42,
+                dropout=0.3,
+                patience=0,
+            )
+            save_checkpoint = newer_best.checkpoint
+
+            def interrupt_after_second_best(path, epoch, best_mae, history=None):
+                save_checkpoint(path, epoch, best_mae, history)
+                if path.name == "best.pt" and epoch == 2:
+                    raise RuntimeError("simulated interruption")
+
+            with (
+                patch.object(newer_best, "checkpoint", interrupt_after_second_best),
+                self.assertRaisesRegex(RuntimeError, "simulated interruption"),
+            ):
+                newer_best.run()
+            newer_best.close()
+            self.assertEqual(
+                torch.load(newer_best_output / "last.pt", weights_only=False)["epoch"],
+                1,
+            )
+            self.assertEqual(
+                torch.load(newer_best_output / "best.pt", weights_only=False)["epoch"],
+                2,
+            )
+
+            resumed_newer = FullMlpRun(
+                prepared,
+                newer_best_output,
+                epochs=3,
+                batch_size=1,
+                seed=42,
+                dropout=0.3,
+                patience=0,
+            )
+            with patch.object(
+                resumed_newer.model,
+                "train_batch",
+                wraps=resumed_newer.model.train_batch,
+            ) as train_batch:
+                resumed_newer.run(resume=True)
+            self.assertEqual(train_batch.call_count, 2)
+            x_num, x_cat, _ = next(resumed_newer.splits["train"].batches(2))
+            np.testing.assert_array_equal(
+                resumed_newer.model.predict_batch(x_num, x_cat),
+                continuous.model.predict_batch(x_num, x_cat),
+            )
+            resumed_newer.close()
+
             interrupted_output = root / "interrupted"
             interrupted = FullMlpRun(
                 prepared,
@@ -520,6 +653,32 @@ class FullMlpTests(unittest.TestCase):
             saved = torch.load(interrupted_output / "last.pt", weights_only=False)
             self.assertEqual(saved["epoch"], 2)
             self.assertEqual(saved["history"][-1]["epoch"], 2)
+
+            wrong_seed = FullMlpRun(
+                prepared,
+                interrupted_output,
+                epochs=3,
+                batch_size=1,
+                seed=43,
+                dropout=0.3,
+                patience=0,
+            )
+            with self.assertRaisesRegex(ValueError, "Checkpoint seed"):
+                wrong_seed.run(resume=True)
+            wrong_seed.close()
+
+            wrong_batch = FullMlpRun(
+                prepared,
+                interrupted_output,
+                epochs=3,
+                batch_size=2,
+                seed=42,
+                dropout=0.3,
+                patience=0,
+            )
+            with self.assertRaisesRegex(ValueError, "Checkpoint batch size"):
+                wrong_batch.run(resume=True)
+            wrong_batch.close()
 
             resumed_dropout = FullMlpRun(
                 prepared,
