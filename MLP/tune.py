@@ -45,14 +45,6 @@ class MlpTuning:
         else:
             last_path = trial_dir / "last.pt"
             best_path = trial_dir / "best.pt"
-            if best_path.exists() and not last_path.exists():
-                # The first epoch can stop between saving best.pt and last.pt.
-                backup = trial_dir / "interrupted_best.pt"
-                suffix = 1
-                while backup.exists():
-                    backup = trial_dir / f"interrupted_best_{suffix}.pt"
-                    suffix += 1
-                best_path.rename(backup)
             run = FullMlpRun(
                 self.data_dir,
                 trial_dir,
@@ -61,7 +53,7 @@ class MlpTuning:
                 **load_config(config_path),
             )
             try:
-                results = run.run(resume=last_path.exists())
+                results = run.run(resume=last_path.exists() or best_path.exists())
             finally:
                 run.close()
 

@@ -12,6 +12,7 @@ import torch
 from autoencoder.model import MaskedAutoencoder
 from autoencoder.probe import evaluate, train
 from processing.preprocessor import FullPreprocessor
+from T_JEPA.batch_JEPA import new_pair_metadata
 
 
 class ProbeTests(unittest.TestCase):
@@ -37,9 +38,17 @@ class ProbeTests(unittest.TestCase):
                 }
             )
             labels = pa.table({"row_id": [0, 1, 2], "y": [4.0, 9.0, 12.0]})
+
+            def write_split(directory, split):
+                pair_metadata = new_pair_metadata(split)
+                for kind, table in (("features", features), ("targets", labels)):
+                    pq.write_table(
+                        table.replace_schema_metadata(pair_metadata),
+                        directory / f"{split}_{kind}.parquet",
+                    )
+
             for split in ("train", "validation"):
-                pq.write_table(features, data / f"{split}_features.parquet")
-                pq.write_table(labels, data / f"{split}_targets.parquet")
+                write_split(data, split)
 
             kwargs = {
                 "category_sizes": prep.category_sizes(),
@@ -80,8 +89,7 @@ class ProbeTests(unittest.TestCase):
             later = data / "later"
             later.mkdir()
             prep.save(later / "preprocessor.json")
-            pq.write_table(features, later / "test_features.parquet")
-            pq.write_table(labels, later / "test_targets.parquet")
+            write_split(later, "test")
             scores = evaluate(later, best, "test", "cpu")
             self.assertEqual(scores["rows"], 3)
             for key in ("mae", "rmse"):
