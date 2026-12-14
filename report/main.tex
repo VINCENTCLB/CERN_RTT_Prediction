@@ -50,22 +50,15 @@ To answer this question, we use a Firefly telemetry dataset with chronological t
 
 \section{Background}
 
-\subsection{Self-Supervised Learning for Tabular Data}
-end
-Self-supervised learning (SSL) uses records without task labels to learn representations for later prediction. We reviewed methods that compare two views of a record and methods that reconstruct changed values.
+\subsection{Self-Supervised Learning and JEPA}
 
-SCARF creates a second view by replacing selected values with values from the same columns \cite{scarf}. It trains the representations of the two views to agree. In network flows, this replacement could create combinations of features that do not occur in real traffic. Hosts with many flows could also have more influence if we sample flows without limits.
-
-VIME trains a model to identify changed fields and recover their original values \cite{vime}. These tasks can help the model learn relations between fields. As with SCARF, changed values could create flow records that do not occur in real traffic.
-
-\subsection{Joint-Embedding Predictive Architectures}
+Self-supervised learning (SSL) uses records without task labels to learn representations for later prediction. SCARF creates a second view by replacing selected values with values from the same columns \cite{scarf}. VIME trains a model to identify changed fields and recover their original values \cite{vime}. These changes could create combinations of flow features that do not occur in real traffic.
 
 A joint-embedding predictive architecture (JEPA) predicts a representation of hidden information from visible information \cite{ijepa}. T-JEPA applies this idea to tabular data \cite{tjepa}. During training, it hides selected features from the context encoder. The model uses the visible features to predict the target encoder's representations of the hidden features. It does not create substitute feature values. T-JEPA also uses regularization tokens to reduce the risk of representation collapse, where embeddings become too similar.
 
 
 \section{Dataset and Prediction Task}
 
-\subsection{Flow Dataset and Prediction Target}
 We use a Firefly telemetry extract containing 67,244,519 reconstructed flows from October 7--14, 2026. Each record includes start and end times, start and end RTT values, and network metadata such as IP addresses, ports, application, and experiment.
 
 After the start RTT is observed, we predict the change in RTT:
@@ -75,11 +68,12 @@ After the start RTT is observed, we predict the change in RTT:
 \]
 End RTT, flow end time, and other end-of-flow fields are used to construct or validate labels. They are excluded from the model inputs to prevent data leakage.
 
-\subsection{Chronological Data Splits}
-The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records.
+The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records. The rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. \todo{Confirm the physical RTT unit with Carmen.}
 
-\subsection{Data Quality and Label Eligibility}
-The eligibility rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. RTT values physical unit depends on the telemetry source.  \todo{Need confirmation with Carmen if they are in seconds?}
+\section{Exploratory Data Analysis}
+\label{sec:eda}
+
+The following summaries come from the full raw extract before label eligibility rules. Start RTT is a numerical measurement, while IP addresses, applications, experiments, and hostnames are categorical fields. The prepared MLP input has eight numerical and 11 categorical features. The source CRIC name and autonomous system number are each missing for 18.35\% of flows. The corresponding destination fields are each missing for 4.03\%, and application is missing for 0.71\%. The median $\Delta\mathrm{RTT}$ is 4.451 in the released target units, while the first and 99th percentiles are $-7.856$ and $15.323$. Appendix~\ref{app:eda} gives the feature counts, target distribution, and split summaries.
 
 \section{Data Preparation}
 
@@ -103,24 +97,7 @@ We compare the learned models with two simple predictors. The zero-change baseli
 
 \subsection{Supervised MLP}
 
-The supervised multilayer perceptron (MLP) uses numerical flow features and categorical metadata. The model maps each categorical value to a learned vector of eight values. It joins these vectors with the numerical features. A dense layer with 32 units and a ReLU activation processes the combined input. The output layer predicts one value for $\Delta\mathrm{RTT}$. Figure~\ref{fig:mlp-flow} shows this path.
-
-\begin{figure}[H]
-    \centering
-    \small
-    \begin{tabular}{c}
-        Numerical features and categorical IDs \\
-        $\downarrow$ \\
-        \shortstack{Categorical embeddings (8 values per field)\\
-                    joined with numerical features} \\
-        $\downarrow$ \\
-        Dense layer (32 units) and ReLU \\
-        $\downarrow$ \\
-        Predicted $\Delta\mathrm{RTT}$
-    \end{tabular}
-    \caption{Prediction path of the supervised MLP.}
-    \label{fig:mlp-flow}
-\end{figure}
+The supervised multilayer perceptron (MLP) uses numerical flow features and categorical metadata. The model maps each categorical value to a learned vector of eight values. It joins these vectors with the numerical features. A dense layer with 128 units and a ReLU activation processes the combined input. The output layer predicts one value for $\Delta\mathrm{RTT}$.
 
 Before training, we center the target by the training median and scale it by the training interquartile range. The implementation supports smooth L1 loss and mean absolute error loss. Adam updates the dense layers and categorical embeddings. We select the epoch with the lowest validation MAE. We then convert predictions back to the original target scale. Appendix~\ref{app:mlp-settings} lists the current training defaults.
 
@@ -128,17 +105,8 @@ Before training, we center the target by the training median and scale it by the
 
 \subsection{Masked Autoencoder}
 
-The masked autoencoder learns from flow features by hiding selected fields and reconstructing their values. Figure~\ref{fig:masked-ae} shows...
+The masked autoencoder learns from flow features by hiding selected fields and reconstructing their values.
 \todo{}
-
-\begin{figure}[H]
-    \centering
-    \resizebox{\columnwidth}{!}{%
-        \input{figures/masked_autoencoder.tex}%
-    }
-    \caption{Masked autoencoder pretraining and downstream RTT prediction. Reconstruction loss uses only the masked fields.}
-    \label{fig:masked-ae}
-\end{figure}
 
 \subsection{JEPA-Style Model}
 
@@ -167,7 +135,7 @@ Lower values indicate better predictions. RMSE gives more weight to large errors
 
 \subsection{MLP Hyperparameter Tuning}
 
-We tuned the MLP with Optuna over 12 trials, selecting hyperparameters by validation mean absolute error (MAE). The TPE sampler used seed 2026 and four startup trials. Each trial used training seed 42, MAE loss, a batch size of 4,096, and no dropout. Training was limited to 12 epochs per trial, with early stopping after three consecutive epochs without an improvement in validation MAE. We retained each trial’s best validation checkpoint, selected the trial with the lowest validation MAE, and evaluated it once on the held-out test set. Appendix~\ref{app:mlp-tuning} lists the search space and selected settings.
+We tuned the MLP with Optuna over 12 trials, selecting hyperparameters by validation mean absolute error (MAE). We selected the trial with the lowest validation MAE, evaluated its best checkpoint once on the held-out test set, and give the search space and training settings in Appendix~\ref{app:mlp-tuning}.
 
 \subsection{Comparison Protocol}
 % Specify the exact rows and features used for each comparison.
@@ -175,29 +143,28 @@ We tuned the MLP with Optuna over 12 trials, selecting hyperparameters by valida
 % Identify any exploratory runs that use a different sample.
 
 \section{Results}
-\subsection{Supervised MLP Results}
+\subsection{Predictive Performance}
 
-The selected MLP checkpoint was saved at epoch 4. It achieved a validation MAE of 1.7008. Table~\ref{tab:mlp-test} compares its test performance with the simple baselines on 10,086,493 eligible flows.
+The selected MLP checkpoint was saved at epoch 4. It achieved a validation MAE of 1.7008. Table~\ref{tab:predictive-performance} shows the available test results on 10,086,493 eligible flows. \todo{}
 
 \begin{table}[H]
     \centering
-    \caption{Test errors for the tuned MLP and simple baselines. Values are in the released RTT target units.}
-    \label{tab:mlp-test}
+    \caption{Test errors in the released RTT target units. Reported results use 10,086,493 eligible flows.}
+    \label{tab:predictive-performance}
     \small
     \begin{tabular}{lrr}
         \toprule
         Model & MAE & RMSE \\
         \midrule
-        Tuned MLP & \textbf{3.8946} & 228.6438 \\
-        Training median & 5.2358 & \textbf{228.5092} \\
         Zero change & 6.4416 & 228.5772 \\
+        Training median & 5.2358 & \textbf{228.5092} \\
+        Supervised MLP & \textbf{3.8946} & 228.6438 \\
+        Masked autoencoder & - & - \\
+        T-JEPA & - & - \\
         \bottomrule
     \end{tabular}
 \end{table}
 \todo{}
-\subsection{Main Predictive Performance}
-% Table of simple baselines, MLP, and evaluated representation models.
-% Show row counts and MAE/RMSE on a common evaluation set.
 
 \subsection{Error Analysis}
 % Examine error distributions and performance by relevant flow groups
@@ -233,6 +200,60 @@ The selected MLP checkpoint was saved at epoch 4. It achieved a validation MAE o
 \newpage 
 
 \appendix
+\section{Exploratory Feature Inventory}
+\label{app:eda}
+
+Tables~\ref{tab:eda-categories} and \ref{tab:eda-target} summarize all 67,244,519 raw flows before label eligibility rules. Distinct category counts are approximate.
+
+\begin{table}[ht]
+    \centering
+    \caption{Raw metadata cardinality and missingness.}
+    \label{tab:eda-categories}
+    \small
+    \begin{tabular}{lrr}
+        \toprule
+        Field & Distinct & Missing (\%) \\
+        \midrule
+        Source IP & 26,772 & 0.00 \\
+        Destination IP & 6,915 & 0.00 \\
+        Source port & 63,876 & 0.00 \\
+        Destination port & 63,791 & 0.00 \\
+        Source CRIC name & 89 & 18.35 \\
+        Destination CRIC name & 77 & 4.03 \\
+        Source CRIC ASN & 63 & 18.35 \\
+        Destination CRIC ASN & 58 & 4.03 \\
+        Application & 186 & 0.71 \\
+        Experiment & 6 & 0.00 \\
+        Activity ID & 22 & 0.00 \\
+        IP version & 2 & 0.00 \\
+        Hostname & 789 & 0.00 \\
+        Protocol & 1 & 0.00 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{table}[ht]
+    \centering
+    \caption{Raw $\Delta\mathrm{RTT}$ distribution in released target units.}
+    \label{tab:eda-target}
+    \small
+    \begin{tabular}{lr}
+        \toprule
+        Statistic & Value \\
+        \midrule
+        Minimum & $-14{,}993.520$ \\
+        1st percentile & $-7.856$ \\
+        25th percentile & $0.062$ \\
+        Median & $4.451$ \\
+        75th percentile & $5.246$ \\
+        99th percentile & $15.323$ \\
+        Maximum & $120{,}016.873$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Across the raw training, validation, and test splits, target medians are 4.369, 4.435, and 4.716, while standard deviations are 81.50, 47.25, and 228.50. These summaries differ from the eligible rows used for model evaluation.
+
 \section{Preliminary IP-Prefix Selection}
 \label{app:prefix-ablation}
 
