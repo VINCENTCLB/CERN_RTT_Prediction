@@ -8,15 +8,30 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import yaml
 
 from MLP.batches import LabeledBatches
-from processing.preprocessor import FullPreprocessor
 from MLP.model import MLP
+from processing.preprocessor import FullPreprocessor
 
 
 class FullMlpRun:
-    def __init__(self, data_dir, output_dir, epochs=8, batch_size=4096, seed=42,
-                 loss="huber", dropout=0.0, weight_decay=0.0, patience=3):
+    def __init__(
+        self,
+        data_dir,
+        output_dir,
+        epochs=8,
+        batch_size=4096,
+        seed=42,
+        loss="huber",
+        dropout=0.0,
+        weight_decay=0.0,
+        patience=3,
+        embedding_dim=8,
+        hidden_width=32,
+        learning_rate=0.001,
+        device="cpu",
+    ):
         """Load prepared data and set up the model for a full run."""
         self.data_dir = data_dir
         self.output_dir = output_dir
@@ -26,8 +41,17 @@ class FullMlpRun:
         self.loss = loss
         self.dropout = dropout
         self.weight_decay = weight_decay
+        self.embedding_dim = embedding_dim
+        self.hidden_width = hidden_width
+        self.learning_rate = learning_rate
+        self.device = torch.device(device)
+
+        if self.device.type == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA is not available; use --device cpu")
+
         if patience < 0:
             raise ValueError("Patience must be nonnegative")
+
         self.patience = patience
         self.preprocessor = FullPreprocessor.load(data_dir / "preprocessor.json")
         self.preprocessor_hash = hashlib.sha256(
@@ -39,15 +63,25 @@ class FullMlpRun:
         self.splits = {}
         for split in ("train", "validation"):
             self.splits[split] = LabeledBatches(
-                data_dir, split, len(self.preprocessor.numeric_columns),
+                data_dir,
+                split,
+                len(self.preprocessor.numeric_columns),
                 self.preprocessor.category_sizes(),
             )
             if self.splits[split].count != prepared_counts[split]:
                 raise ValueError(f"Prepared {split} count does not match its metadata")
+
         torch.manual_seed(seed)
         self.model = MLP(
-            len(self.preprocessor.numeric_columns), self.preprocessor.category_sizes(),
-            loss=loss, dropout=dropout, weight_decay=weight_decay,
+            len(self.preprocessor.numeric_columns),
+            self.preprocessor.category_sizes(),
+            loss=loss,
+            dropout=dropout,
+            weight_decay=weight_decay,
+            embedding_dim=embedding_dim,
+            hidden_width=hidden_width,
+            learning_rate=learning_rate,
+            device=self.device,
         )
         self.model.center = self.preprocessor.target_center
         self.model.scale = self.preprocessor.target_scale
@@ -59,8 +93,11 @@ class FullMlpRun:
 
     def evaluate(self, split, writer=None, epoch=None, phase=None, max_batches=None):
         """Calculate MLP and reference errors for one data split."""
-        totals = {"mlp": [0.0, 0.0], "zero_change": [0.0, 0.0],
-                  "training_median": [0.0, 0.0]}
+        totals = {
+            "mlp": [0.0, 0.0],
+            "zero_change": [0.0, 0.0],
+            "training_median": [0.0, 0.0],
+        }
         count = 0
         batches = self.splits[split].batches(
             self.batch_size, shuffle=max_batches is not None, seed=self.seed
@@ -78,9 +115,16 @@ class FullMlpRun:
             count += len(labels)
             if writer is not None:
                 absolute = np.abs(predictions["mlp"] - labels)
-                writer.writerow([epoch, phase, batch, len(labels),
-                                 float(absolute.mean()),
-                                 float(np.sqrt(np.square(absolute).mean()))])
+                writer.writerow(
+                    [
+                        epoch,
+                        phase,
+                        batch,
+                        len(labels),
+                        float(absolute.mean()),
+                        float(np.sqrt(np.square(absolute).mean())),
+                    ]
+                )
             if max_batches is not None and batch >= max_batches:
                 break
         results = {}
@@ -91,14 +135,22 @@ class FullMlpRun:
     def checkpoint(self, path, epoch, best_mae, history=None):
         """Save the model and optimizer so training can continue later."""
         state = {
-            "epoch": epoch, "best_mae": best_mae, "loss": self.loss,
-            "dropout": self.dropout, "weight_decay": self.weight_decay,
+            "epoch": epoch,
+            "best_mae": best_mae,
+            "loss": self.loss,
+            "dropout": self.dropout,
+            "weight_decay": self.weight_decay,
+            "embedding_dim": self.embedding_dim,
+            "hidden_width": self.hidden_width,
+            "learning_rate": self.learning_rate,
             "preprocessor_hash": self.preprocessor_hash,
             "model": self.model.model.state_dict(),
             "embeddings": self.model.embeddings.state_dict(),
             "optimizer": self.model.optimizer.state_dict(),
             "torch_rng_state": torch.get_rng_state(),
         }
+        if self.device.type == "cuda":
+            state["cuda_rng_state"] = torch.cuda.get_rng_state(self.device)
         if history is not None:
             state["history"] = history
         temporary = path.with_suffix(".tmp")
@@ -107,19 +159,29 @@ class FullMlpRun:
 
     def restore(self, path):
         """Load a checkpoint and check that it matches this run."""
-        state = torch.load(path, map_location="cpu", weights_only=False)
+        state = torch.load(path, map_location=self.device, weights_only=False)
         if state["preprocessor_hash"] != self.preprocessor_hash:
             raise ValueError("Checkpoint preprocessing does not match this data")
         if state.get("loss", "huber") != self.loss:
             raise ValueError("Checkpoint loss does not match this run")
-        if (state.get("dropout", 0.0) != self.dropout
-                or state.get("weight_decay", 0.0) != self.weight_decay):
+        if (
+            state.get("dropout", 0.0) != self.dropout
+            or state.get("weight_decay", 0.0) != self.weight_decay
+        ):
             raise ValueError("Checkpoint regularization does not match this run")
+        if (
+            state.get("embedding_dim", 8) != self.embedding_dim
+            or state.get("hidden_width", 32) != self.hidden_width
+            or state.get("learning_rate", 0.001) != self.learning_rate
+        ):
+            raise ValueError("Checkpoint model settings do not match this run")
         self.model.model.load_state_dict(state["model"])
         self.model.embeddings.load_state_dict(state["embeddings"])
         self.model.optimizer.load_state_dict(state["optimizer"])
         if "torch_rng_state" in state:
-            torch.set_rng_state(state["torch_rng_state"])
+            torch.set_rng_state(state["torch_rng_state"].cpu())
+        if self.device.type == "cuda" and "cuda_rng_state" in state:
+            torch.cuda.set_rng_state(state["cuda_rng_state"].cpu(), self.device)
         return state["epoch"], state["best_mae"], state.get("history")
 
     def run(self, resume=False):
@@ -130,7 +192,9 @@ class FullMlpRun:
         if (self.output_dir / "results.json").exists():
             raise ValueError("Run already completed; use a new output directory")
         if not resume and (last_path.exists() or best_path.exists()):
-            raise ValueError("Output already exists; choose a new directory or use --resume")
+            raise ValueError(
+                "Output already exists; choose a new directory or use --resume"
+            )
         epoch_done = 0
         best_mae = float("inf")
         history_path = self.output_dir / "history.json"
@@ -141,8 +205,10 @@ class FullMlpRun:
                 history = saved_history
             elif history_path.exists():
                 history = json.loads(history_path.read_text(encoding="utf-8"))
-        if resume and ((saved_history is not None and not history)
-                       or (history and history[-1]["epoch"] != epoch_done)):
+        if resume and (
+            (saved_history is not None and not history)
+            or (history and history[-1]["epoch"] != epoch_done)
+        ):
             raise ValueError("Checkpoint epoch does not match training history")
         if resume and saved_history is not None:
             history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
@@ -156,7 +222,9 @@ class FullMlpRun:
             else:
                 epochs_without_improvement += 1
 
-        stopped_early = bool(self.patience and epochs_without_improvement >= self.patience)
+        stopped_early = bool(
+            self.patience and epochs_without_improvement >= self.patience
+        )
         for epoch in range(epoch_done, self.epochs):
             if stopped_early:
                 break
@@ -170,22 +238,35 @@ class FullMlpRun:
                 for batch, (numbers, categories, labels) in enumerate(
                     self.splits["train"].batches(
                         self.batch_size, shuffle=True, seed=self.seed + epoch
-                    ), start=1
+                    ),
+                    start=1,
                 ):
                     _, batch_mae, batch_rmse = self.model.train_batch(
                         numbers, categories, labels
                     )
-                    writer.writerow([epoch + 1, "train_step", batch, len(labels),
-                                     batch_mae, batch_rmse])
+                    writer.writerow(
+                        [
+                            epoch + 1,
+                            "train_step",
+                            batch,
+                            len(labels),
+                            batch_mae,
+                            batch_rmse,
+                        ]
+                    )
                     train_absolute += batch_mae * len(labels)
-                    train_squared += batch_rmse ** 2 * len(labels)
+                    train_squared += batch_rmse**2 * len(labels)
                     train_count += len(labels)
-                train_eval = self.evaluate("train", writer, epoch + 1,
-                                           "train_eval", max_batches=128)
-                validation = self.evaluate("validation", writer, epoch + 1,
-                                           "validation")
-            train_step = {"mae": train_absolute / train_count,
-                          "rmse": (train_squared / train_count) ** 0.5}
+                train_eval = self.evaluate(
+                    "train", writer, epoch + 1, "train_eval", max_batches=128
+                )
+                validation = self.evaluate(
+                    "validation", writer, epoch + 1, "validation"
+                )
+            train_step = {
+                "mae": train_absolute / train_count,
+                "rmse": (train_squared / train_count) ** 0.5,
+            }
             mae = validation["mlp"]["mae"]
             if mae < best_mae:
                 best_mae = mae
@@ -193,9 +274,14 @@ class FullMlpRun:
                 self.checkpoint(best_path, epoch + 1, best_mae)
             else:
                 epochs_without_improvement += 1
-            history.append({"epoch": epoch + 1, "train_step": train_step,
-                            "train_eval": train_eval["mlp"],
-                            "validation": validation["mlp"]})
+            history.append(
+                {
+                    "epoch": epoch + 1,
+                    "train_step": train_step,
+                    "train_eval": train_eval["mlp"],
+                    "validation": validation["mlp"],
+                }
+            )
             self.checkpoint(last_path, epoch + 1, best_mae, history)
             history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
             print("epoch", epoch + 1, "validation_mae", mae)
@@ -206,9 +292,16 @@ class FullMlpRun:
         best_epoch, _, _ = self.restore(best_path)
         results = {
             "rows": {name: reader.count for name, reader in self.splits.items()},
-            "best_epoch": best_epoch, "seed": self.seed, "loss": self.loss,
-            "dropout": self.dropout, "weight_decay": self.weight_decay,
-            "batch_size": self.batch_size, "patience": self.patience,
+            "best_epoch": best_epoch,
+            "seed": self.seed,
+            "loss": self.loss,
+            "dropout": self.dropout,
+            "weight_decay": self.weight_decay,
+            "embedding_dim": self.embedding_dim,
+            "hidden_width": self.hidden_width,
+            "learning_rate": self.learning_rate,
+            "batch_size": self.batch_size,
+            "patience": self.patience,
             "stopped_epoch": history[-1]["epoch"] if history else epoch_done,
             "stop_reason": "early_stopping" if stopped_early else "max_epochs",
             "validation": self.evaluate("validation"),
@@ -222,10 +315,14 @@ class FullMlpRun:
     def evaluate_test(self):
         """Score the sealed test split using the saved best checkpoint."""
         if not (self.output_dir / "results.json").is_file():
-            raise RuntimeError("Finish or resume training before evaluating the test split")
+            raise RuntimeError(
+                "Finish or resume training before evaluating the test split"
+            )
         best_epoch, _, _ = self.restore(self.output_dir / "best.pt")
         reader = LabeledBatches(
-            self.data_dir, "test", len(self.preprocessor.numeric_columns),
+            self.data_dir,
+            "test",
+            len(self.preprocessor.numeric_columns),
             self.preprocessor.category_sizes(),
         )
         try:
@@ -235,8 +332,11 @@ class FullMlpRun:
             if reader.count != prepared_counts["test"]:
                 raise ValueError("Prepared test count does not match its metadata")
             self.splits["test"] = reader
-            results = {"rows": reader.count, "best_epoch": best_epoch,
-                       "test": self.evaluate("test")}
+            results = {
+                "rows": reader.count,
+                "best_epoch": best_epoch,
+                "test": self.evaluate("test"),
+            }
         finally:
             self.splits.pop("test", None)
             reader.close()
@@ -247,30 +347,71 @@ class FullMlpRun:
         return results
 
 
+CONFIG_KEYS = {
+    "epochs",
+    "batch_size",
+    "loss",
+    "dropout",
+    "weight_decay",
+    "patience",
+    "embedding_dim",
+    "hidden_width",
+    "learning_rate",
+}
+
+
+def load_config(path):
+    """Read and check the settings for one MLP run."""
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict) or set(config) != CONFIG_KEYS:
+        raise ValueError(
+            f"MLP config must contain exactly: {', '.join(sorted(CONFIG_KEYS))}"
+        )
+    for key in ("epochs", "batch_size", "embedding_dim", "hidden_width", "patience"):
+        minimum = 0 if key == "patience" else 1
+        if type(config[key]) is not int or config[key] < minimum:
+            raise ValueError(
+                f"MLP config {key} must be an integer of at least {minimum}"
+            )
+    for key in ("dropout", "weight_decay", "learning_rate"):
+        if type(config[key]) not in (int, float) or not np.isfinite(config[key]):
+            raise ValueError(f"MLP config {key} must be a finite number")
+    if config["loss"] not in ("huber", "mae"):
+        raise ValueError("MLP config loss must be huber or mae")
+    if not 0 <= config["dropout"] < 1:
+        raise ValueError("MLP config dropout must be in [0, 1)")
+    if config["weight_decay"] < 0:
+        raise ValueError("MLP config weight_decay must be nonnegative")
+    if config["learning_rate"] <= 0:
+        raise ValueError("MLP config learning_rate must be positive")
+    return config
+
+
 def main():
     """Read command options and start a full MLP run."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--epochs", type=int, default=8)
-    parser.add_argument("--batch-size", type=int, default=4096)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--loss", choices=("huber", "mae"), default="huber")
-    parser.add_argument("--dropout", type=float, default=0.0)
-    parser.add_argument("--weight-decay", type=float, default=0.0)
-    parser.add_argument("--patience", type=int, default=3,
-                        help="Stop after this many epochs without lower validation MAE; 0 disables stopping")
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--evaluate-test", action="store_true",
-                        help="Evaluate the saved best.pt checkpoint on the test split")
+    parser.add_argument(
+        "--evaluate-test",
+        action="store_true",
+        help="Evaluate the saved best.pt checkpoint on the test split",
+    )
     args = parser.parse_args()
-    if (args.epochs < 1 or args.batch_size < 1 or not 0 <= args.dropout < 1
-            or args.weight_decay < 0 or args.patience < 0):
-        parser.error("Use positive epochs and batch size, dropout in [0, 1), and nonnegative weight decay and patience")
+    try:
+        config = load_config(args.config.expanduser())
+    except (OSError, ValueError, yaml.YAMLError) as error:
+        parser.error(str(error))
     run = FullMlpRun(
-        args.data_dir.expanduser().resolve(), args.output_dir.expanduser().resolve(),
-        args.epochs, args.batch_size, args.seed, args.loss,
-        args.dropout, args.weight_decay, args.patience,
+        args.data_dir.expanduser().resolve(),
+        args.output_dir.expanduser().resolve(),
+        seed=args.seed,
+        device=args.device,
+        **config,
     )
     try:
         if args.evaluate_test:
