@@ -3,6 +3,10 @@ student_dataset/
 data/
 *.parquet
 
+# Local Slurm settings and job logs can contain private account details.
+/submit_meluxina_job.sh
+/slurm-*.out
+
 __pycache__/
 *.py[cod]
 .venv/

@@ -2,18 +2,18 @@
 
 ## MeluXina
 
-The commands below assume a local `submit_meluxina_job.sh` in the project root
-and the raw release in `student_dataset/`. The launcher is kept outside Git.
-Use a fresh output directory after changing preprocessing or batch sizes.
-The current schema has 15 features.
+Run these commands from the repository root with the raw release in
+`student_dataset/`. Replace `ACCOUNT` with your MeluXina project account.
+For email notifications, add `--mail-user=YOUR_EMAIL --mail-type=BEGIN,END,FAIL`
+before the script path. Keep personal settings out of the shared script.
 
 ```bash
 # End-to-end check on a small sample
-sbatch -q test -t 00:30:00 -n 1 -c 4 --mem=16G submit_meluxina_job.sh --smoke
+sbatch -A ACCOUNT -q test -t 00:30:00 -n 1 -c 4 --mem=16G submit_meluxina.sh --smoke
 # One GPU, one million training rows and 100,000 validation rows
-sbatch -t 02:00:00 -n 1 --mem=96G submit_meluxina_job.sh --benchmark
+sbatch -A ACCOUNT -t 02:00:00 -n 1 --mem=96G submit_meluxina.sh --benchmark
 # Full run, one GPU each for seeds 42, 43, 44 and 45
-sbatch submit_meluxina_job.sh
+sbatch -A ACCOUNT submit_meluxina.sh
 ```
 
 The benchmark writes `data/meluxina-benchmark-JOBID/benchmark.csv`. It times one
@@ -32,6 +32,8 @@ frozen train and validation embeddings in host RAM, about 8 GB per AE worker
 or 23 GB per T-JEPA worker at full scale. Each seed has its own cache. Test
 flows are scored separately. Results are in `per_seed.csv` and `report.csv`.
 
+The current schema has 15 features. Use a fresh output directory after
+changing preprocessing or batch sizes.
 To continue an interrupted full run, resubmit the same revision and settings
 with `RTT_OUTPUT_DIR="$PWD/data/meluxina-JOBID"` set to the original directory.
 Completed stages are reused. Both pretrainers resume at epoch boundaries.
