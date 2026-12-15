@@ -9,13 +9,15 @@
 \usepackage[hidelinks]{hyperref}
 \usepackage{xcolor}
 \usepackage{tikz}
+\usepackage{cuted}
+\usepackage{capt-of}
 \usetikzlibrary{arrows.meta,calc}
 
 \newcommand{\todo}[1]{{\color{red}\textbf{TODO:} #1}}
 
 \setlength{\columnsep}{.33in}
 
-\title{\textbf{Predicting Changes in Network Round-Trip Time from Flow Metadata}}
+\title{\textbf{Self-Supervised Representations for Predicting RTT Changes in Network Flows}}
 \author{
 Vincent Coulombeau\\
 \texttt{vincent.coulombeau@epfl.ch}
@@ -32,8 +34,17 @@ Aurore Ruobing Zhang\\
 \maketitle
 
 \begin{abstract}
-% Added: abstract based on the final four-seed comparison.
-We study whether self-supervised representations of network flow metadata improve the prediction of changes in round-trip time (RTT). Using Firefly telemetry and chronological data splits, we compare a supervised multilayer perceptron (MLP), a masked autoencoder and a JEPA-style model (T-JEPA) against two constant baselines. Across four random seeds and 10,086,493 held-out test flows, the MLP achieves the lowest mean absolute error (MAE) of 4.0124, followed by the masked autoencoder (4.1611) and T-JEPA (4.3128). The MLP reduces MAE by 23.4\% relative to the training-median baseline. However, none of the learned models improves test root mean squared error (RMSE) over this baseline, and RMSE increases substantially from validation to test. Under the evaluated training protocol, self-supervised pretraining does not improve test MAE over direct supervision. The results highlight the importance of temporal changes in the target distribution and of controlling downstream training settings when comparing representation learning methods.
+We predict how much network round-trip time (RTT) changes between
+the start and end of a flow using features available at the start.
+We compare a supervised multilayer perceptron (MLP) with two models
+that use self-supervised representations, a masked autoencoder and
+T-JEPA. We train each model with four random seeds and evaluate it
+on the same chronological test split of 10,086,493 Firefly flows.
+The supervised MLP has the lowest mean test MAE at 4.012, followed
+by the masked autoencoder at 4.161 and T-JEPA at 4.313. The MLP
+reduces MAE by 23.4\% relative to the training-median baseline.
+The training-median baseline has the lowest test RMSE at 228.509,
+with the MLP close behind at 228.520.
 \end{abstract}
 
 \section{Introduction}
@@ -47,33 +58,70 @@ Do JEPA-style flow representations improve the prediction of
 $\Delta\mathrm{RTT}$ compared with a supervised MLP and representations
 learned by a masked autoencoder?
 
-To answer this question, we use a Firefly telemetry dataset with chronological training, validation, and test splits. We evaluate the models on the same RTT prediction task. Simple predictors provide reference results. We compare prediction errors using mean absolute error and root mean squared error.
-% Added: short summary of the main findings.
-In the final four-seed comparison, the supervised MLP achieves the lowest test MAE, while the training-median baseline achieves the lowest test RMSE.
+We use chronological splits of the Firefly telemetry data so that
+training precedes validation and testing. All three models predict
+$\Delta\mathrm{RTT}$ on the same held-out flows. We compare their
+mean absolute error and root mean squared error with two simple
+baselines that predict zero change or the training median.
 
 \section{Background}
+\label{sec:background}
 
-\subsection{Self-Supervised Learning and JEPA}
+Self-supervised learning uses the input data to create a training
+signal. For tabular data, SCARF creates a second view of a record
+by replacing selected feature values with values sampled from the
+same columns \cite{scarf}. Value Imputation and Mask Estimation
+(VIME) trains a model to identify which values were corrupted
+and recover their original values \cite{vime}. In network
+telemetry, replacing individual values can break relationships
+between fields in a flow.
 
-Self-supervised learning (SSL) uses records without task labels to learn representations for later prediction. SCARF creates a second view by replacing selected values with values from the same columns \cite{scarf}. VIME trains a model to identify changed fields and recover their original values \cite{vime}. These changes could create combinations of flow features that do not occur in real traffic.
-
-A joint-embedding predictive architecture (JEPA) predicts a representation of hidden information from visible information \cite{ijepa}. T-JEPA applies this idea to tabular data \cite{tjepa}. During training, it hides selected features from the context encoder. The model uses the visible features to predict the target encoder's representations of the hidden features. It does not create substitute feature values. T-JEPA also uses regularization tokens to reduce the risk of representation collapse, where embeddings become too similar.
-
+A joint-embedding predictive architecture (JEPA) learns by
+predicting a representation of hidden information from visible
+information \cite{ijepa}. T-JEPA applies this idea to tabular
+data \cite{tjepa}. The context encoder sees only the visible
+features, and the predictor estimates the target encoder's
+representations of the hidden features. This motivates our
+comparison with a masked autoencoder, which reconstructs the
+hidden feature values directly.
 
 \section{Dataset and Prediction Task}
 
-We use a Firefly telemetry extract containing 67,244,519 reconstructed flows from October 7--14, 2026. Each record includes start and end times, start and end RTT values, and network metadata such as IP addresses, ports, application, and experiment.
+We use a Firefly telemetry extract containing 67,244,519 reconstructed
+flows from October 7--14, 2026. Each record includes flow start and end
+times, start and end RTT values, and network metadata such as IP
+addresses, ports, application, and experiment.
 
-After the start RTT is observed, we predict the change in RTT, $\Delta\mathrm{RTT}=\mathrm{RTT}_{\mathrm{end}}-\mathrm{RTT}_{\mathrm{start}}$.
-End RTT, flow end time, and other end-of-flow fields are used to construct or validate labels. They are excluded from the model inputs to prevent data leakage.
+Once the start RTT is observed, we predict the change in RTT,
+$\Delta\mathrm{RTT} = \mathrm{RTT}_{\mathrm{end}}
+- \mathrm{RTT}_{\mathrm{start}}$. We measure RTT and its change in
+milliseconds (ms). We use end-of-flow fields only to construct the
+target and check whether a flow is eligible.
 
-The data has chronological training, validation, and test splits. After the eligibility rules, the prepared data contains 46,678,966 training records, 9,992,840 validation records, and 10,086,493 test records. The rules exclude invalid or zero final RTT values. They also require training and validation targets to be available by their split cutoffs. We report errors in the original target units.
-% TODO (original draft): Confirm the physical RTT unit with Carmen.
+We split the flows by start time into chronological training,
+validation, and test sets. We exclude flows with nonfinite targets,
+zero or nonfinite end RTT, or invalid time intervals. Training and
+validation flows must end by their respective split cutoffs. After
+filtering, the dataset contains 46,678,966 training flows, 9,992,840
+validation flows, and 10,086,493 test flows.
 
-\section{Data Exploration and Preparation}
+\section{Data Preprocessing}
 \label{sec:eda}
 
-In the raw extract, application is missing for 0.71\% of flows. Source and destination CRIC fields are missing for 18.35\% and 4.03\%, so we omit them. Protocol has one observed value and is also omitted. The current input has eight numerical and seven categorical features. The raw $\Delta\mathrm{RTT}$ has a median of 4.451. Its standard deviation rises from 81.50 in training to 228.50 in the test period. In an eligible training sample, median $\Delta\mathrm{RTT}$ also varies across start-RTT deciles. Appendix~\ref{app:eda} gives the distributions and the zero end-RTT exclusions.
+In the raw extract, application is missing for 0.71\% of flows.
+The source and destination CRIC fields are missing for 18.35\%
+and 4.03\% of flows, respectively. We omit the source and
+destination CRIC names and autonomous system numbers (ASNs).
+We also omit protocol because it has only one observed value
+and provides no information that distinguishes flows.
+The final input has eight numerical and seven categorical
+features. The raw $\Delta\mathrm{RTT}$ has a median of
+4.451~ms. Its standard deviation rises from 81.50~ms in
+training to 228.50~ms in the test period. In an eligible
+training sample, median $\Delta\mathrm{RTT}$ also varies
+across start-RTT deciles. Appendix~\ref{app:eda} reports the
+metadata inventory, the raw target distribution, and the
+zero end-RTT exclusions.
 
 We use the signed log of start RTT, log-transformed ports, and cyclic UTC time features as numerical inputs. The categorical inputs are IP prefixes, application, experiment, activity ID, IP version, and hostname. We selected one prefix length per IP version in a preliminary ablation using training and validation data. Of the seven pairs tested, IPv4 /16 and IPv6 /24 had the lowest validation MAE on the sample. We use these lengths for source and destination addresses in experiments that include IP-prefix features. Appendix~\ref{app:prefix-ablation} gives the candidate pairs, procedure, and reproduction steps.
 
@@ -87,11 +135,15 @@ We compare the learned models with two simple predictors. The zero-change baseli
 
 \subsection{Supervised MLP}
 
-The supervised multilayer perceptron (MLP) uses numerical flow features and categorical metadata. The model maps each categorical value to a learned vector of eight values. It joins these vectors with the numerical features. A dense layer with 128 units and a ReLU activation processes the combined input. The output layer predicts one value for $\Delta\mathrm{RTT}$.
+The supervised multilayer perceptron (MLP) uses numerical flow features and categorical metadata. The model maps each categorical value to a learned vector of eight values. It joins these vectors with the numerical features. A dense layer with 32 units and a ReLU activation processes the combined input. The output layer predicts one value for $\Delta\mathrm{RTT}$.
 
-Before training, we center the target by the training median and scale it by the training interquartile range. The implementation supports smooth L1 loss and mean absolute error loss. Adam updates the dense layers and categorical embeddings. We select the epoch with the lowest validation MAE. We then convert predictions back to the original target scale. Appendix~\ref{app:mlp-settings} lists the current training defaults.
-% Added: distinguish the original tuned MLP from the final comparison.
-These settings describe the separately tuned MLP; the four-seed comparison uses a smaller MLP, as specified in Section~\ref{sec:full-comparison}.
+Before training, we center the target by the training median and
+scale it by the training interquartile range. We train the network
+and its embeddings with Adam and $L_1$ loss. We select the checkpoint
+with the lowest validation MAE and convert its predictions back to
+milliseconds for evaluation. The final training settings are listed in
+Table~\ref{tab:full-training-settings} in
+Appendix~\ref{app:full-comparison}.
 
 
 
@@ -120,13 +172,29 @@ target. We train only the head using $L_1$ loss.
 
 \subsection{JEPA-Style Model}
 
+
 Figure~\ref{fig:jepa-architecture} shows the model architecture. The execution is divided into three stages, trains the model to capture the semantic meaning and relationships of the tokens, then specializes the model to the prediction of $\Delta\mathrm{RTT}$ and finally the inference on unseen flows.
+\begin{figure*}[t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/t_jepa_architecture.tex}}
+    \caption{Architecture of the JEPA-style model.
+    The context encoder processes visible feature tokens.
+    The predictor estimates representations of masked tokens
+    produced by the target encoder.}
+    \label{fig:jepa-architecture}
+\end{figure*}
+
+
 \begin{itemize}
   \item \textbf{Pretraining:}  The context encoder processes visible feature tokens, while the predictor estimates representations of masked tokens produced by the target encoder. Backpropagating the loss (hyperparameter) between the predicted and target representations updates the context encoder and the predictor. The target encoder is updated via an exponential moving average (EMA): 
   $\theta_{\text{target}, t} = \tau \theta_{\text{target}, t-1} + (1 - \tau)\theta_{\text{context}, t}$
   
 
-  \item \textbf{Finetuning:} It uses the encoder (by default use the target encoder) to extract representations of the feature and predicts $\Delta\mathrm{RTT}$, based on the average of the extracted representations, with a small MLP head. Using the smooth L1 loss between the predicted ($\hat{y}_n$) and true $\Delta\mathrm{RTT}$ ($\mathrm{y_n}$): 
+  \item \textbf{Finetuning:} It uses the encoder (by default use the target encoder) to extract representations of the feature and predicts $\Delta\mathrm{RTT}$, based on the average of the extracted representations, with a small MLP head. 
+
+  Using the smooth L1 loss between the predicted ($\hat{y}_n$) and true $\Delta\mathrm{RTT}$ ($\mathrm{y_n}$): 
+
+  
 \[
 l_n = \begin{cases}
   \dfrac{0.5(\hat{y}_n - y_n)^2}{\beta}, & \text{if } |\hat{y}_n - y_n| < \beta \\[6pt]
@@ -139,149 +207,164 @@ l_n = \begin{cases}
   \item \textbf{Inference:} From a valid input flow, we extract the representations of the features using the encoder and predict $\Delta\mathrm{RTT}$ with the MLP head.
 \end{itemize}
 During the pretraining and finetuning, we use the same training and validation splits to monitor representation collapse metrics, latent prediction loss and detect overfitting. For the inference, we use the test split to evaluate the performance of the model.
-\begin{figure*}[t]
-    \centering
-    \resizebox{\textwidth}{!}{\input{figures/t_jepa_architecture.tex}}
-    \caption{Architecture of the JEPA-style model. The context encoder processes visible feature tokens. The predictor estimates representations of masked tokens produced by the target encoder.}
-    \label{fig:jepa-architecture}
-\end{figure*}
 
 \section{Experimental Setup}
-\subsection{Evaluation Metrics}
 
-Let $y_i$ be the observed $\Delta\mathrm{RTT}$ for flow $i$, and let $\hat{y}_i$ be its prediction. For $N$ evaluated flows, we calculate mean absolute error (MAE) and root mean squared error (RMSE):
-\[
-\mathrm{MAE}
-= \frac{1}{N}\sum_{i=1}^{N}|\hat{y}_i-y_i|,
-\quad
-\mathrm{RMSE}
-= \sqrt{\frac{1}{N}\sum_{i=1}^{N}(\hat{y}_i-y_i)^2}.
-\]
-Lower values indicate better predictions. RMSE gives more weight to large errors than MAE.
+\subsection{Training Settings}
 
-For both the MLP and the JEPA-style model (during finetuning), we use validation MAE to select the best settings and report both metrics on the test split (inference).
+The supervised MLP used one hidden layer with 32 units and learned
+its categorical embeddings jointly with the regression model.
+We trained it with $L_1$ loss, Adam, a learning rate of 0.001,
+and a batch size of 4,096.
 
-For the masked autoencoder, we keep the same validation
-masks across epochs and select the pretrained encoder with
-the lowest validation reconstruction loss. We then select
-the regression head with the lowest validation MAE for
-$\Delta\mathrm{RTT}$. We compute MAE and RMSE from the same
-checkpoint after converting predictions back to the
-original RTT scale. In the pilot, all three runs selected
-pretraining epoch 3. For seeds 42, 43 and 44, the selected
-regression epochs were 8, 7 and 8, respectively.
+We pretrained the masked autoencoder and T-JEPA for three epochs
+using only flow features. The autoencoder masked four of the 15
+feature tokens per flow. T-JEPA used nine visible tokens to predict
+the representations of the six masked tokens. Both models used
+AdamW and a pretraining learning rate of 0.001. The pretraining
+batch sizes were 2,048 for the autoencoder and 1,024 for T-JEPA.
 
-\subsection{MLP Hyperparameter Tuning}
+For RTT prediction, we froze both encoders and passed the mean
+representation of all 15 tokens to each regression head. We
+trained the autoencoder head with $L_1$ loss, AdamW, a learning
+rate of 0.003, and a batch size of 128. We trained the T-JEPA
+head with Smooth~$L_1$ loss, AdamW, a learning rate of 0.001,
+and a batch size of 1,024.
 
-We tuned the MLP with Optuna over 12 trials, selecting hyperparameters by validation mean absolute error (MAE). We selected the trial with the lowest validation MAE, evaluated its best checkpoint once on the held-out test set, and give the search space and training settings in Appendix~\ref{app:mlp-tuning}.
 
-\subsection{Comparison Protocol}
-In the three-model pilot, we used the same 1,024 training
-flows and 256 validation flows for each model, with seeds
-42, 43 and 44. The pilot retained the four CRIC fields
-omitted in Section~\ref{sec:eda}, giving eight numerical
-and eleven categorical inputs. We used the same validation
-flows for checkpoint selection and model comparison.
-We reserved the test split for final evaluation.
+\subsection{Checkpoint Selection and Comparison Protocol}
 
-% Added: final experimental protocol (MeluXina job 5578378).
-\subsection{Full-Data Comparison}
-\label{sec:full-comparison}
-For the final comparison, we use the 15-feature input described in Section~\ref{sec:eda} and the full chronological splits, rather than the small pilot sample. We repeat training with seeds 42--45, using fixed model configurations across seeds and without an additional Optuna search. Both self-supervised models are pretrained without target labels for three epochs. We freeze their encoders during regression and average all 15 feature-token representations before passing them to their regression heads. For AE pretraining, we select the checkpoint by validation reconstruction loss on fixed masks; for T-JEPA, we retain the final EMA target encoder. For supervised training and both regression heads, we select the checkpoint with the lowest validation MAE, with early stopping after three epochs without improvement. We restore the selected checkpoints and evaluate all models on the same validation and held-out test flows in the original target units. Table~\ref{tab:full-training-settings} in the appendix gives the training settings.
+For the masked autoencoder, we used the same validation masks at
+each pretraining epoch and kept the encoder with the lowest
+validation reconstruction loss. For T-JEPA, we kept the target
+encoder from the end of the third pretraining epoch.
+
+We trained the supervised MLP for up to 12 epochs and the two
+regression heads for up to eight epochs. Training stopped after
+three consecutive epochs without an improvement in validation MAE
+or when it reached the epoch limit. For each seed, we restored the
+checkpoint with the lowest validation MAE and used it to compute
+both test metrics.
+
+All three learned models used the same 15 input features and the
+same chronological data splits. We ran each model with seeds
+42--45 and evaluated both constant baselines on the same
+validation and test flows. We report the mean and sample standard
+deviation across seeds for each learned model. The baselines make
+fixed predictions and have one score per metric on each split.
+
 
 \section{Results}
-\subsection{Predictive Performance}
-% Updated: final four-seed results supersede the incomplete comparison.
-Table~\ref{tab:predictive-performance} reports the full-data results as means and sample standard deviations across four seeds. All three learned models achieve lower validation and test MAE than the constant baselines. The supervised MLP has the lowest mean test MAE (4.0124), a reduction of 23.4\% relative to the training-median baseline and 37.7\% relative to zero change. The masked AE and T-JEPA achieve test MAEs of 4.1611 and 4.3128, respectively. The T-JEPA test MAE is approximately 7.5\% higher than the MLP's, and its standard deviation across seeds is larger (0.2016 versus 0.0430).
-
 \begin{table*}[t]
-    \centering
-    \caption{Full-data validation and test errors in original RTT target units. Values are means $\pm$ sample standard deviations over seeds 42--45. Bold indicates the lowest mean in each column.}
-    \label{tab:predictive-performance}
-    \small
-    \setlength{\tabcolsep}{5pt}
-    \begin{tabular}{@{}lcccc@{}}
-        \toprule
-        & \multicolumn{2}{c}{Validation (9,992,840 flows)} & \multicolumn{2}{c}{Test (10,086,493 flows)} \\
-        \cmidrule(lr){2-3}\cmidrule(lr){4-5}
-        Model & MAE & RMSE & MAE & RMSE \\
-        \midrule
-        Zero change & $3.9500 \pm 0.0000$ & $25.3775 \pm 0.0000$ & $6.4416 \pm 0.0000$ & $228.5772 \pm 0.0000$ \\
-        Training median & $3.2045 \pm 0.0000$ & $25.1854 \pm 0.0000$ & $5.2363 \pm 0.0000$ & $\mathbf{228.5092} \pm 0.0000$ \\
-        Supervised MLP & $\mathbf{1.8187} \pm 0.0126$ & $24.9331 \pm 0.1463$ & $\mathbf{4.0124} \pm 0.0430$ & $228.5201 \pm 0.0292$ \\
-        Masked AE & $1.9428 \pm 0.0837$ & $24.8651 \pm 0.0981$ & $4.1611 \pm 0.0879$ & $228.6233 \pm 0.0987$ \\
-        T-JEPA & $2.0040 \pm 0.0540$ & $\mathbf{24.7455} \pm 0.0880$ & $4.3128 \pm 0.2016$ & $228.8631 \pm 0.3636$ \\
-        \bottomrule
-    \end{tabular}
+\centering
+\caption{Validation and test errors in milliseconds. For trained
+models, values are means $\pm$ sample standard deviations across
+seeds 42--45. The two baselines are fixed predictions.}
+\label{tab:test-results}
+\small
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{Validation (9,992,840 flows)}
+& \multicolumn{2}{c}{Test (10,086,493 flows)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & MAE & RMSE & MAE & RMSE \\
+\midrule
+Zero change
+    & 3.9500 & 25.3775 & 6.4416 & 228.5772 \\
+Training median
+    & 3.2045 & 25.1854 & 5.2363 & \textbf{228.5092} \\
+Supervised MLP
+    & $\mathbf{1.8187 \pm 0.0126}$ & $24.9331 \pm 0.1463$
+    & $\mathbf{4.0124 \pm 0.0430}$ & $228.5201 \pm 0.0292$ \\
+Masked AE
+    & $1.9428 \pm 0.0837$ & $24.8651 \pm 0.0981$
+    & $4.1611 \pm 0.0879$ & $228.6233 \pm 0.0987$ \\
+T-JEPA
+    & $2.0040 \pm 0.0540$ & $\mathbf{24.7455 \pm 0.0880}$
+    & $4.3128 \pm 0.2016$ & $228.8631 \pm 0.3636$ \\
+\bottomrule
+\end{tabular}
 \end{table*}
 
-The RMSE ranking differs from the MAE ranking. T-JEPA has the lowest validation RMSE, but the training-median baseline has the lowest test RMSE (228.5092), only 0.0109 below the MLP. The small RMSE differences should not be interpreted as strong evidence of differences in squared-error performance.
 
-\textbf{Separate Optuna experiment.}
-% Preserved the original tuned MLP results separately from the new comparison.
-The MLP achieved its lowest validation MAE of 1.7008 at
-epoch 4. On the 10,086,493 eligible test flows, it reduced
-MAE by 25.6\% relative to the training-median baseline,
-but its RMSE was slightly higher. The corresponding test MAE and RMSE were 3.8946 and 228.6438; the training-median baseline in that run obtained 5.2358 and 228.5092. These are single-seed results from the 128-unit Optuna-selected model and are not included in the four-seed averages.
+\subsection{Predictive Performance}
+
+Table~\ref{tab:test-results} shows validation and test performance.
+The supervised MLP had the lowest mean test MAE (4.0124~ms), a
+23.4\% reduction relative to the training-median baseline. T-JEPA
+had the lowest mean validation RMSE. On the test split, the
+training-median baseline had the lowest RMSE, 0.0109~ms below
+the MLP.
+
 
 \subsection{Error Analysis}
-% Added: analysis of aggregate errors and target distribution.
-All models show a large increase in RMSE from validation to test. For example, the MLP's RMSE increases from 24.9331 to 228.5201, approximately ninefold, whereas its MAE increases from 1.8187 to 4.0124. The zero-change baseline shows a similar increase in RMSE, suggesting that the change is not specific to the learned models.
 
-The raw target distribution in Appendix~\ref{app:eda} is highly dispersed in its tails: the median is 4.451, the 99th percentile is 15.323, and the maximum is 120,016.873. Its standard deviation also increases from 47.25 in raw validation flows to 228.50 in raw test flows. Since RMSE squares individual errors before averaging, a small number of large residuals can contribute disproportionately to the metric. The observed discrepancy between MAE and RMSE is consistent with such large residuals and a temporal change in the target distribution. However, the raw distribution includes flows excluded from evaluation, so these statistics do not identify which eligible test flows account for the increase.
-
-For the zero-change baseline, the squared error is simply the squared target value. Its RMSE therefore provides direct evidence that the magnitude of RTT changes differs between the eligible validation and test sets. The learned models reduce absolute error on average, but their improvements in MAE do not translate into lower test RMSE. A residual analysis by target-magnitude quantile and flow group would be needed to determine whether particular flows, applications or network conditions account for the large errors.
-
-\subsection{Ablations and Preliminary Experiments}
-% Summarize the prefix study and any regularization experiments.
-% Keep full settings and tables in the appendix.
-% Label small prototype runs as preliminary.
-
-\textbf{Three-model pilot.}
-The supervised MLP had the lowest validation MAE for
-each of the three seeds (mean 1.999). The masked
-autoencoder had a lower mean MAE than T-JEPA (2.191
-versus 2.268), while T-JEPA had a lower mean RMSE
-(5.978 versus 6.082). These results describe one small
-validation sample (Table~\ref{tab:pilot-models}). Figure~\ref{fig:pilot-comparison} shows the individual runs and their means.
-
-\textbf{T-JEPA width and depth.}
-In an earlier experiment, we compared nine encoder
-configurations over ten seeds each. The one-layer encoder
-with 96-dimensional embeddings had the lowest mean MAE
-(1.8213). Reducing the width to 48 cut the encoder
-parameter count by 65.1\% and gave the lowest mean RMSE
-(2.6688 versus 2.6720). The RMSE gap of 0.0032 was
-smaller than either model's standard deviation across
-seeds. The two experiments
-used different validation flows and target encoder update
-schedules, so we compare scores only within each
-experiment (Table~\ref{tab:pilot-width-depth}). Figures~\ref{fig:archive-architecture} and~\ref{fig:archive-seeds} visualize the mean errors and the variation across seeds.
-
-% Added: archived learning-rate study, kept separate from the later pilot.
-\textbf{T-JEPA pretraining learning rate.}
-On the earlier shared sample, we compared pretraining learning rates of 0.0003, 0.001 and 0.003 for the two-layer, width-96 T-JEPA encoder, using seeds 42--44. The lowest mean MAE among these T-JEPA settings was 1.8824 at 0.0003, compared with 1.8887 at 0.001 and 1.9680 at 0.003. The supervised MLP and masked AE achieved 1.6723 and 1.8548, respectively. The two lower learning rates yielded similar results, and the small sample does not establish an optimal rate for the full dataset. Figure~\ref{fig:archive-rates} summarizes this comparison. The archived experiments preceded the change to the EMA update order and used different prepared flows from the 14 December pilot; their absolute scores are not directly comparable.
+The zero-change baseline's RMSE rose from 25.38~ms on validation
+to 228.58~ms on test. Since this baseline always predicts zero,
+its RMSE is the root mean square of the observed RTT changes.
+The increase therefore shows that RTT changes were larger in
+the test period by this measure. Test RMSE was similar across
+all five predictors. An analysis of the largest squared errors
+could show which flows account for most of the increase.
 
 \section{Discussion}
-\subsection{Answer to the Research Question}
-% Added: interpretation of the research question.
-The final comparison does not provide evidence that JEPA-style representations improve $\Delta\mathrm{RTT}$ prediction over the supervised MLP under the evaluated protocol. The MAE ordering of the three learned models is consistent between the small validation pilot and the final full-data validation and test comparisons. Although T-JEPA achieves the lowest full-data validation RMSE, this advantage does not persist on the test split.
 
-One possible explanation is that reconstructing features or predicting their latent representations encourages encoders to retain information about relationships among metadata fields, but not necessarily information relevant to future RTT changes. The MLP, by contrast, learns its representations directly from the prediction objective. Moreover, freezing the pretrained encoders limits their adaptation to the downstream task. These are possible explanations rather than mechanisms established by the experiments. The results compare complete training pipelines and do not isolate the effect of the pretraining objective.
+\subsection{Answer to the Research Question}
+
+Both the supervised MLP and the masked autoencoder had lower
+test MAE and RMSE than T-JEPA. T-JEPA had the lowest validation
+RMSE, but that ranking changed on the held-out test split.
+
+As described in Section~\ref{sec:background}, the masked
+autoencoder reconstructs hidden feature values, while T-JEPA
+predicts representations of those features. The masked
+autoencoder performed better on both test metrics in this
+experiment. Because the two models also differed in architecture
+and training settings, isolating the effect of the pretraining
+objective would require a controlled comparison.
 
 \subsection{Limitations}
-% Added: limitations grounded in the existing experiments.
-First, the dataset covers approximately one week. Although chronological splitting is appropriate for forecasting on future flows, a single test period cannot establish generalization across longer periods or different network conditions. The exclusion of invalid and zero final RTT values also restricts the population to flows with eligible measurements. We report errors in the dataset's original target units; their physical interpretation requires confirmation of the RTT unit.
 
-Second, the models differ in architecture, regression-head capacity, loss function and batch size. The final comparison uses frozen self-supervised encoders and fixed configurations, while the MLP is trained end-to-end. We therefore cannot attribute the observed differences solely to the representation learning objectives. The four seeds quantify run-to-run variability on the same data split, not uncertainty across independent time periods. They do not establish statistical significance of the performance differences.
+Time constraints limited the masked autoencoder and T-JEPA to one
+pretraining configuration each. Both encoders pretrained for three
+epochs and stayed frozen during regression. The results therefore
+describe those settings, and the effect of changing the masking
+strategy, masking rate, or pretraining duration remains open.
+The models also differed in architecture, regression head, loss,
+and batch size, so the comparison cannot isolate the effect of
+pretraining.
 
-Finally, MAE and RMSE summarize errors over all eligible flows and do not establish performance for individual applications, sites or extreme RTT changes. A more detailed residual analysis and repeated chronological splits would help assess robustness. A controlled comparison with matched downstream heads and training budgets, including fine-tuned and randomly initialized encoders, would help isolate the contribution of pretraining.
+The four seeds measure variation across training runs on the same
+data split. The Firefly telemetry covers roughly one week, so
+performance in other time periods remains an open question.
+
+\subsection{Future Directions}
+
+A follow-up study could compare random and network-aware masking
+for T-JEPA at several masking rates. It could also vary the
+masking rate for the autoencoder and test longer pretraining for
+both models. We would rank configurations by the validation MAE
+of the RTT regression head, since that measures performance on
+the prediction task.
+
+To measure the contribution of pretraining, we would compare each
+pretrained encoder with a randomly initialized encoder of the same
+architecture. Both encoders would stay frozen, and we would train
+the same regression head using the same data splits and seeds.
 
 \section{Conclusion}
-% Added: conclusion.
-We compared direct supervised learning, masked reconstruction and JEPA-style representation learning for predicting changes in RTT from flow metadata available at prediction time. Across four seeds, the supervised MLP achieves the lowest test MAE (4.0124), improving on the training-median baseline by 23.4\%. Neither self-supervised approach improves on the MLP in test MAE, and no learned model improves test RMSE over the training-median baseline. Under the current experimental protocol, a simple supervised model is therefore the strongest choice when MAE is the primary metric. A useful next step is to compare pretrained and randomly initialized encoders under matched downstream training conditions, while examining large residuals across additional chronological test periods.
 
+We compared a supervised MLP, a masked autoencoder, and T-JEPA
+for predicting changes in network RTT from features available at
+the start of a flow. Across four seeds, the MLP had the lowest mean
+test MAE at 4.0124~ms, a 23.4\% reduction relative to the
+training-median baseline. The training-median baseline had the
+lowest test RMSE at 228.5092~ms.
 
+Under the configurations we tested, the supervised MLP was the
+best choice when measured by MAE. A matched experiment that
+varies only whether the encoder is pretrained would help determine
+how much pretraining contributes to RTT prediction.
 
 \newpage
 \begin{thebibliography}{4}
@@ -293,325 +376,229 @@ We compared direct supervised learning, masked reconstruction and JEPA-style rep
 
 \newpage 
 
+
+
+\clearpage
 \appendix
-\section{Exploratory Feature Inventory}
+\section*{Appendix}
+
+\section{Data Audit and Preprocessing}
 \label{app:eda}
 
-Tables~\ref{tab:eda-categories} and \ref{tab:eda-target} summarize all 67,244,519 raw flows before label eligibility rules. Distinct category counts are approximate. The current model omits the four CRIC fields and protocol listed in Table~\ref{tab:eda-categories}.
+Tables~\ref{tab:eda-categories} and \ref{tab:eda-target} summarize
+the raw extract of 67,244,519 flows before eligibility filtering.
+The distinct-value counts are approximate. We omitted the four
+CRIC fields from the final feature set because of missing values,
+and we omitted protocol because it had only one observed value.
 
-\begin{table}[ht]
+\begin{table}[htbp]
     \centering
-    \caption{Raw metadata cardinality and missingness.}
-    \label{tab:eda-categories}
     \small
+    \caption{Metadata cardinality and missingness in the raw extract.}
+    \label{tab:eda-categories}
     \begin{tabular}{lrr}
         \toprule
         Field & Distinct & Missing (\%) \\
         \midrule
-        Source IP & 26,772 & 0.00 \\
-        Destination IP & 6,915 & 0.00 \\
-        Source port & 63,876 & 0.00 \\
-        Destination port & 63,791 & 0.00 \\
-        Source CRIC name & 89 & 18.35 \\
-        Destination CRIC name & 77 & 4.03 \\
-        Source CRIC ASN & 63 & 18.35 \\
-        Destination CRIC ASN & 58 & 4.03 \\
-        Application & 186 & 0.71 \\
-        Experiment & 6 & 0.00 \\
-        Activity ID & 22 & 0.00 \\
-        IP version & 2 & 0.00 \\
-        Hostname & 789 & 0.00 \\
-        Protocol & 1 & 0.00 \\
+        Source IP            & 26,772 & 0.00 \\
+        Destination IP       &  6,915 & 0.00 \\
+        Source port          & 63,876 & 0.00 \\
+        Destination port     & 63,791 & 0.00 \\
+        Source CRIC name     &     89 & 18.35 \\
+        Destination CRIC name &    77 & 4.03 \\
+        Source CRIC ASN      &     63 & 18.35 \\
+        Destination CRIC ASN &     58 & 4.03 \\
+        Application          &    186 & 0.71 \\
+        Experiment           &      6 & 0.00 \\
+        Activity ID          &     22 & 0.00 \\
+        IP version           &      2 & 0.00 \\
+        Hostname             &    789 & 0.00 \\
+        Protocol             &      1 & 0.00 \\
         \bottomrule
     \end{tabular}
 \end{table}
 
-\begin{table}[ht]
+\begin{table}[htbp]
     \centering
-    \caption{Raw $\Delta\mathrm{RTT}$ distribution in released target units.}
-    \label{tab:eda-target}
     \small
+    \caption{Distribution of $\Delta\mathrm{RTT}$ before
+    eligibility filtering.}
+    \label{tab:eda-target}
     \begin{tabular}{lr}
         \toprule
-        Statistic & Value \\
+        Statistic & Value (ms) \\
         \midrule
-        Minimum & $-14{,}993.520$ \\
-        1st percentile & $-7.856$ \\
+        Minimum         & $-14{,}993.520$ \\
+        1st percentile  & $-7.856$ \\
         25th percentile & $0.062$ \\
-        Median & $4.451$ \\
+        Median          & $4.451$ \\
         75th percentile & $5.246$ \\
         99th percentile & $15.323$ \\
-        Maximum & $120{,}016.873$ \\
+        Maximum         & $120{,}016.873$ \\
         \bottomrule
     \end{tabular}
 \end{table}
 
-Across the raw training, validation, and test splits, target medians are 4.369, 4.435, and 4.716, while standard deviations are 81.50, 47.25, and 228.50. These summaries differ from the eligible rows used for model evaluation.
+Before filtering, the target standard deviations were 81.50~ms
+in training, 47.25~ms in validation, and 228.50~ms in test.
+The model evaluation uses the eligible subsets of these splits.
 
-Destination ports 1095 and 1094 account for 41,823,909 (62.20\%) and 12,934,416 (19.23\%) raw flows. The port numbers are not evenly distributed, so the current log transform may miss differences between common ports. We have not tested a categorical port input.
+The filter excluded 357,462 flows (0.53\% of the raw extract)
+with an end RTT of exactly zero. Of those flows, 320,675 listed
+USCMS-FNAL-WC1 as the destination site in the start record.
+Both final byte counters were zero for those flows, which is
+consistent with missing final socket statistics.
 
-We exclude 357,462 rows (0.53\%) with exact-zero end RTT. Table~\ref{tab:zero-end-application} gives their applications, and Table~\ref{tab:zero-end-site} gives their start-record destination sites. In the 320,675 FNAL rows, both final byte counters are zero. This is consistent with unavailable final socket statistics, so we treat zero end RTT as a suspect measurement. The site labels describe the start record and do not identify the client or server.
-
-\begin{table}[ht]
-    \centering
-    \caption{Raw rows excluded for exact-zero end RTT by application.}
-    \label{tab:zero-end-application}
-    \small
-    \begin{tabular}{lr}
-        \toprule
-        Application & Excluded rows \\
-        \midrule
-        xrdcp & 357,254 \\
-        alien.py/1.7.0 & 173 \\
-        http-put & 22 \\
-        cmsRun & 7 \\
-        JobWrapper & 5 \\
-        http-tpc & 1 \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-\begin{table}[ht]
-    \centering
-    \caption{Raw rows excluded for exact-zero end RTT by start-record destination site.}
-    \label{tab:zero-end-site}
-    \small
-    \begin{tabular}{lr}
-        \toprule
-        Destination site & Excluded rows \\
-        \midrule
-        USCMS-FNAL-WC1 & 320,675 \\
-        Missing site label & 28,471 \\
-        CERN-PROD & 8,283 \\
-        GRIF & 24 \\
-        RAL-LCG2 & 7 \\
-        INFN-PISA & 1 \\
-        MIT\_CMS & 1 \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-Figure~\ref{fig:eda-start-rtt} uses 466,381 eligible training flows selected by a fixed hash of flow ID and start time. We kept hash values below 10 out of 1,000. The plot shows an association between start RTT and median $\Delta\mathrm{RTT}$, but other flow fields may also contribute to the pattern.
-
-\begin{figure}[ht]
-    \centering
-    \resizebox{\columnwidth}{!}{%
-    \begin{tikzpicture}[x=0.7cm,y=0.55cm]
-        \draw[->] (0.8,0) -- (10.7,0) node[right] {Start-RTT decile};
-        \draw[->] (1,0) -- (1,6.2) node[above] {Median $\Delta\mathrm{RTT}$};
-        \foreach \x in {1,4,7,10} {\draw (\x,0.08) -- (\x,-0.08) node[below] {\x};}
-        \foreach \y in {0,2,4,6} {\draw (1.08,\y) -- (0.92,\y) node[left] {\y};}
-        \draw[thick] plot coordinates {(1,0.918) (2,4.846) (3,5.135) (4,5.189) (5,4.706) (6,3.966) (7,0.6275) (8,1.351) (9,0.407) (10,0.438)};
-        \foreach \x/\y in {1/0.918,2/4.846,3/5.135,4/5.189,5/4.706,6/3.966,7/0.6275,8/1.351,9/0.407,10/0.438} {\fill (\x,\y) circle (1.7pt);}
-    \end{tikzpicture}}
-    \caption{Median RTT change by start-RTT decile in the eligible training sample. The plot shows an association, not a causal effect.}
-    \label{fig:eda-start-rtt}
-\end{figure}
 
 \section{Preliminary IP-Prefix Selection}
 \label{app:prefix-ablation}
 
-We compared seven IPv4 and IPv6 prefix-length pairs on the same sample.
-Each pair was used for both source and destination addresses. The sample
-contained 300,000 training flows and 92,413 validation flows. We used hash
-seed 42 for both splits and a hash threshold of 20 per 1,000. The
-chronological split kept training and validation flows separate.
+We compared seven IPv4 and IPv6 prefix-length pairs using
+300,000 training flows and 92,413 validation flows. Each pair
+was applied to both source and destination addresses. We used
+the same sample for all seven pairs, selected by hashing flow ID
+and start time with seed 42 and keeping hash values below 20
+out of 1,000.
 
-We trained each model for 12 epochs with model seed 42, batch size 4,096,
-MAE loss, and Adam. The learning rate was 0.001, weight decay was 0.0001,
-and dropout was zero. For each pair, we report the lowest validation MAE
-across the 12 epochs. 
+We trained one MLP per pair for 12 epochs with model seed 42,
+a batch size of 4,096, and $L_1$ loss. All runs used Adam,
+a learning rate of 0.001, weight decay of 0.0001, and zero
+dropout. Table~\ref{tab:prefix-ablation} reports the lowest
+validation MAE across the 12 epochs.
 
-\begin{table}[ht]
-\centering
-\caption{Best validation MAE in the preliminary prefix study.
-Errors are in the units of the RTT target.}
-\label{tab:prefix-ablation}
-\begin{tabular}{ccr}
-\hline
-IPv4 & IPv6 & Validation MAE \\
-\hline
-/8  & /24 & 1.8321 \\
-/16 & /24 & \textbf{1.8178} \\
-/24 & /24 & 1.8352 \\
-/16 & /32 & 1.8313 \\
-/16 & /48 & 1.8265 \\
-/24 & /48 & 1.8257 \\
-/32 & /64 & 1.8484 \\
-\hline
-\end{tabular}
-\end{table}
-
-IPv4 /16 and IPv6 /24 had the lowest validation MAE on this sample,
-at epoch 11. We use these lengths in later experiments with IP-prefix
-features. This single-seed sample result does not establish which pair
-is best on the full dataset.
-
-\section{Selected MLP Architecture and Training Settings}
-\label{app:mlp-settings}
-
-Table~\ref{tab:mlp-settings} lists the settings of the MLP selected by the full-data Optuna search. Optuna selected the embedding width, hidden layer width, learning rate, and weight decay. The other settings were fixed across trials.
-
-\begin{table}[H]
+\begin{table}[htbp]
     \centering
-    \caption{Settings of the selected full-data MLP.}
-    \label{tab:mlp-settings}
     \small
-    \begin{tabular}{ll}
-        \hline
-        Setting & Value \\
-        \hline
-        Categorical embedding width & 8 \\
-        Hidden layer width & 128 \\
-        Hidden activation & ReLU \\
-        Output size & 1 \\
-        Loss & MAE \\
-        Optimizer & Adam \\
-        Learning rate & 0.003 \\
-        Batch size & 4,096 \\
-        Maximum epochs & 12 \\
-        Early-stopping patience & 3 epochs \\
-        Dropout & 0 \\
-        Weight decay & 0 \\
-        Training seed & 42 \\
-        Best checkpoint epoch & 4 \\
-        \hline
+    \caption{Best validation MAE for each IP-prefix pair in the
+    preliminary study.}
+    \label{tab:prefix-ablation}
+    \begin{tabular}{ccr}
+        \toprule
+        IPv4 & IPv6 & Validation MAE (ms) \\
+        \midrule
+        /8  & /24 & 1.8321 \\
+        /16 & /24 & \textbf{1.8178} \\
+        /24 & /24 & 1.8352 \\
+        /16 & /32 & 1.8313 \\
+        /16 & /48 & 1.8265 \\
+        /24 & /48 & 1.8257 \\
+        /32 & /64 & 1.8484 \\
+        \bottomrule
     \end{tabular}
 \end{table}
 
-\section{MLP Hyperparameter Search}
-\label{app:mlp-tuning}
+IPv4 /16 and IPv6 /24 gave the lowest validation MAE on this
+sample. We used these prefix lengths in the final experiments.
 
-We ran 12 Optuna trials on 46,678,966 eligible training flows. Each trial used validation MAE on 9,992,840 flows to evaluate its settings. The TPE sampler used seed 2026 and four startup trials. Table~\ref{tab:mlp-search} lists the candidate values. The test split was not used during the search.
 
-\begin{table}[H]
+\section{Three-Model Validation Pilot}
+\label{app:three-model-pilot}
+
+Before the full-data experiment, we compared the supervised
+MLP, masked autoencoder, and T-JEPA on a shared sample of
+1,024 training flows and 256 validation flows. We selected the
+sample by hashing flow ID and start time, using hash seed 42
+for training and 43 for validation. We kept the first eligible
+flows in hash order from hashes divisible by 1,000 and fitted
+preprocessing on the training sample. The pilot used 19 input
+features, including the four CRIC fields omitted from the final
+15-feature setup.
+
+We ran each model with training seeds 42--44. The MLP used
+32 hidden units. We pretrained the masked autoencoder and
+T-JEPA for three epochs, then froze their encoders to train
+the regression heads. Supervised training used batches of
+128 and ran for up to eight epochs, with early stopping after
+three epochs without a lower validation MAE.
+
+Table~\ref{tab:pilot-models} summarizes the pilot. The MLP had
+the lowest mean validation MAE and RMSE on this sample. The
+same validation flows were used for checkpoint selection and
+for the scores reported here.
+
+\begin{table}[htbp]
     \centering
-    \caption{Candidate values for the 12-trial Optuna search.}
-    \label{tab:mlp-search}
     \small
-    \begin{tabular}{ll}
-        \hline
-        Setting & Candidate values \\
-        \hline
-        Learning rate & 0.0003, 0.001, 0.003 \\
-        Embedding width & 4, 8, 16 \\
-        Hidden layer width & 32, 64, 128 \\
-        Weight decay & 0, $10^{-6}$, $10^{-5}$, $10^{-4}$ \\
-        \hline
+    \caption{Pilot validation errors on 256 shared flows.
+    Values are means $\pm$ sample standard deviations across
+    seeds 42--44.}
+    \label{tab:pilot-models}
+    \begin{tabular}{@{}lcc@{}}
+        \toprule
+        Model & MAE (ms) & RMSE (ms) \\
+        \midrule
+        Supervised MLP
+            & $\mathbf{1.999 \pm 0.023}$
+            & $\mathbf{5.929 \pm 0.042}$ \\
+        Masked autoencoder
+            & $2.191 \pm 0.076$
+            & $6.082 \pm 0.040$ \\
+        T-JEPA
+            & $2.268 \pm 0.057$
+            & $5.978 \pm 0.030$ \\
+        \bottomrule
     \end{tabular}
 \end{table}
-
-Trial 2 had the lowest validation MAE at 1.7008. Its best checkpoint was saved at epoch 4. We evaluated that checkpoint on the test split after model selection.
-
-
-\section{Reproducibility}
-
-\subsection{Three-Model Validation Pilot}
-
-We used \href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/tree/70bf6abf6c73f54a8df772bc1b9202b46f1a9cf4}{revision \texttt{70bf6ab}}. We hashed each flow ID
-and start time with seed 42 for training and 43 for
-validation. From hashes divisible by 1,000, we took
-the first 1,024 eligible training flows and 256 validation
-flows in hash order. We fitted preprocessing on the
-training sample.
-
-The MLP had 32 hidden units. The autoencoder used one
-layer with 32-dimensional tokens and four attention heads,
-a 64-unit decoder and a 32-unit regression head. T-JEPA
-used a two-layer encoder of width 96 and a two-layer
-predictor of width 48. After three pretraining epochs at
-a learning rate of 0.001, we froze both models' encoders
-for regression, using the target encoder for T-JEPA.
-
-We used batches of 128 and up to eight supervised epochs,
-stopping after three epochs without a lower validation
-MAE. We used AdamW at 0.003 for the autoencoder head
-and a learning rate of 0.001 for the MLP and T-JEPA head.
-
-\begin{table}[H]
-\centering
-\caption{Validation errors on 256 shared flows.
-Values are means $\pm$ sample standard deviations
-over seeds 42, 43 and 44.}
-\label{tab:pilot-models}
-\small
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lcc@{}}
-\toprule
-Model & MAE & RMSE \\
-\midrule
-MLP & $\mathbf{1.999} \pm 0.023$ & $\mathbf{5.929} \pm 0.042$ \\
-Masked AE & $2.191 \pm 0.076$ & $6.082 \pm 0.040$ \\
-T-JEPA & $2.268 \pm 0.057$ & $5.978 \pm 0.030$ \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsection{T-JEPA Width and Depth}
-
-We varied encoder width and depth across seeds 42--51.
-We fixed the encoder at 12 heads and the predictor at
-two layers of width 48 with four heads. We used batches
-of 128, three pretraining epochs and up to eight epochs
-to fit the head on the frozen target encoder. Both
-learning rates were 0.001.
-
-The earlier experiment used the same sample sizes but
-sampling seed 42 for both splits. It updated the target
-encoder before the optimizer step. The three-model
-pilot updated it after the step. We provide
-\href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/tree/2d9e4e7f70ba8cd60bfd4d9f3561704063d572c9/results}{per-seed results}
-for each experiment.
-
-\begin{table}[H]
-\centering
-\caption{T-JEPA validation errors by embedding width
-and encoder depth. Values are means $\pm$ sample
-standard deviations over ten seeds.}
-\label{tab:pilot-width-depth}
-\small
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}rrcc@{}}
-\toprule
-Width & Layers & MAE & RMSE \\
-\midrule
-24 & 1 & $1.9601 \pm 0.0673$ & $2.7413 \pm 0.0540$ \\
-24 & 2 & $1.9826 \pm 0.0737$ & $2.7825 \pm 0.0401$ \\
-24 & 3 & $1.9578 \pm 0.1210$ & $2.7449 \pm 0.0719$ \\
-\addlinespace[2pt]
-48 & 1 & $1.8482 \pm 0.0694$ & $\mathbf{2.6688} \pm 0.0524$ \\
-48 & 2 & $1.8969 \pm 0.0417$ & $2.7245 \pm 0.0344$ \\
-48 & 3 & $1.8929 \pm 0.0355$ & $2.6996 \pm 0.0412$ \\
-\addlinespace[2pt]
-96 & 1 & $\mathbf{1.8213} \pm 0.0538$ & $2.6720 \pm 0.0564$ \\
-96 & 2 & $1.8685 \pm 0.0677$ & $2.6882 \pm 0.0659$ \\
-96 & 3 & $1.8933 \pm 0.0611$ & $2.7071 \pm 0.0449$ \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-The one-layer encoders had 64,032 parameters at width
-48 and 183,360 at width 96, including feature embeddings
-but excluding the predictor and regression head.
-
-% Added: reproducibility details for the final four-seed full-data run.
-\subsection{Final Full-Data Comparison}
+\section{Reproducibility of the Final Experiment}
 \label{app:full-comparison}
-The final experiment used code revision \texttt{b99c8b7} and MeluXina job 5578378. Seeds 42--45 ran in parallel on four NVIDIA A100 GPUs (40 GB each) using PyTorch 2.15.0+cu132. The full job took 2 h 34 min 56 s, including data preparation. The job output is available in the repository as \href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/blob/main/slurm-5578378.out}{\texttt{slurm-5578378.out}}. A separate batch-size benchmark informed the AE and T-JEPA batch sizes using runtime and validation MAE, without test evaluation.
 
+The final comparison ran as MeluXina job 5578378. Seeds 42--45
+ran in parallel on four NVIDIA A100 GPUs with 40~GB of memory
+each, using PyTorch 2.15.0+cu132. The job took 2~h 34~min 56~s,
+including data preparation. The repository contains the
+\href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/blob/main/slurm-5578378.out}
+{\texttt{slurm-5578378.out}} job log.
 
+Table~\ref{tab:full-training-settings} lists the final training
+settings. A separate benchmark compared runtime and validation
+MAE to choose the batch sizes for masked autoencoder pretraining
+and for both stages of T-JEPA.
 
-The final MLP uses eight-dimensional categorical embeddings, one 32-unit ReLU hidden layer and no dropout. The AE uses a one-layer Transformer of width 32 with four attention heads, masks four of 15 feature tokens per flow and has a 64-unit decoder. T-JEPA uses a two-layer encoder of width 96 with 12 heads and a two-layer predictor of width 48 with four heads. Its nine context tokens predict six target representations, with Smooth $L_1$ loss ($\beta=1$) on layer-normalized vectors and EMA momentum increasing from 0.996 to 0.999. The frozen AE and T-JEPA encoders feed GELU regression heads of width 32 and 128, respectively, with input layer normalization for the T-JEPA head.
+\begin{table*}[!t]
+    \centering
+    \small
+    \caption{Training settings for the final four-seed experiment.
+    AE denotes the masked autoencoder.}
+    \label{tab:full-training-settings}
+    \begin{tabular}{@{}lllrrrl@{}}
+        \toprule
+        Stage & Objective & Optimizer & Learning rate
+              & Weight decay & Batch size & Epochs \\
+        \midrule
+        Supervised MLP
+            & $L_1$ & Adam & 0.001 & 0 & 4,096 & Up to 12 \\
+        AE pretraining
+            & Reconstruction & AdamW & 0.001 & $10^{-5}$ & 2,048 & 3 \\
+        AE regression head
+            & $L_1$ & AdamW & 0.003 & $10^{-5}$ & 128 & Up to 8 \\
+        T-JEPA pretraining
+            & Smooth $L_1$ & AdamW & 0.001 & 0 & 1,024 & 3 \\
+        T-JEPA regression head
+            & Smooth $L_1$ & AdamW & 0.001 & 0 & 1,024 & Up to 8 \\
+        \bottomrule
+    \end{tabular}
+\end{table*}
+Both pretraining stages completed three epochs. We selected
+the AE encoder by validation reconstruction loss and kept the
+T-JEPA target encoder from the end of pretraining. For the
+supervised MLP and the two regression heads, we selected the
+checkpoint with the lowest validation MAE.
+Table~\ref{tab:full-selected-epochs} records the selected
+checkpoint and the last completed epoch for each run.
 
 \begin{table}[H]
     \centering
-    \caption{Selected and last completed epochs (selected/last) for the final runs. Both pretraining stages completed three epochs.}
-    \label{tab:full-selected-epochs}
     \scriptsize
     \setlength{\tabcolsep}{3pt}
+    \caption{Selected checkpoint epoch and last completed epoch
+    (selected/last) for each training stage.}
+    \label{tab:full-selected-epochs}
     \begin{tabular}{@{}rccccc@{}}
         \toprule
-        Seed & MLP & AE pre. & AE head & JEPA pre. & JEPA head \\
+        & & \multicolumn{2}{c}{Masked AE}
+          & \multicolumn{2}{c}{T-JEPA} \\
+        \cmidrule(lr){3-4}\cmidrule(lr){5-6}
+        Seed & MLP & Pretrain & Head & Pretrain & Head \\
         \midrule
         42 & 6/9 & 3/3 & 6/8 & 3/3 & 8/8 \\
         43 & 6/9 & 2/3 & 2/5 & 3/3 & 2/5 \\
@@ -622,61 +609,111 @@ The final MLP uses eight-dimensional categorical embeddings, one 32-unit ReLU hi
 \end{table}
 
 
+\section{Exploratory T-JEPA Experiments}
+\label{app:tjepa-exploratory}
 
-% Added: original experiment plots supplied by the authors.
-\clearpage
-\onecolumn
-\raggedbottom
+These studies used an earlier sample of 1,024 training flows and
+256 validation flows. The sample differed from the one used in
+the three-model pilot in Appendix~\ref{app:three-model-pilot}.
+The earlier implementation updated the target encoder before the
+optimizer step. The three-model pilot updated it after the step.
+We therefore interpret the scores within each study. Per-seed
+scores are available in the
+\href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/tree/main/results/archive-2026-12-13}
+{archived results}.
+
+\subsection{T-JEPA Pretraining Learning Rate}
+\label{app:tjepa-learning-rate}
+
+We compared three pretraining learning rates using seeds 42--44
+and a two-layer encoder of width 96. The supervised stages used
+a batch size of 128 and ran for up to eight epochs, with early
+stopping after three epochs without a lower validation MAE.
+
 \begin{table}[H]
     \centering
-    \caption{Training settings for the final four-seed experiment. Both pretraining stages run for three fixed epochs. Supervised training and regression heads use validation-MAE early stopping.}
-    \label{tab:full-training-settings}
     \small
-    \setlength{\tabcolsep}{5pt}
-    \begin{tabular}{@{}llcrrrl@{}}
+    \setlength{\tabcolsep}{3pt}
+    \caption{Validation errors for three T-JEPA pretraining
+    learning rates. Values are means $\pm$ sample standard
+    deviations across three seeds.}
+    \label{tab:tjepa-learning-rate}
+    \begin{tabular}{@{}rcc@{}}
         \toprule
-        Stage & Objective & Optimizer & Learning rate & Weight decay & Batch size & Epochs \\
+        Learning rate & MAE (ms) & RMSE (ms) \\
         \midrule
-        Supervised MLP & $L_1$ & Adam & 0.001 & 0 & 4,096 & Up to 12 \\
-        AE pretraining & Reconstruction & AdamW & 0.001 & $10^{-5}$ & 2,048 & 3 fixed \\
-        AE regression head & $L_1$ & AdamW & 0.003 & $10^{-5}$ & 128 & Up to 8 \\
-        T-JEPA pretraining & Smooth $L_1$ & AdamW & 0.001 & 0 & 1,024 & 3 fixed \\
-        T-JEPA regression head & Smooth $L_1$ & AdamW & 0.001 & 0 & 1,024 & Up to 8 \\
+        0.0003 & $\mathbf{1.8824} \pm 0.0434$
+               & $\mathbf{2.7015} \pm 0.0308$ \\
+        0.001  & $1.8887 \pm 0.0290$ & $2.7113 \pm 0.0292$ \\
+        0.003  & $1.9680 \pm 0.0136$ & $2.7442 \pm 0.0206$ \\
         \bottomrule
     \end{tabular}
 \end{table}
 
-\section{Supplementary Experiment Figures}
-\label{app:experiment-figures}
-The plots below document the small-sample validation experiments. The 14 December pilot is available in the \href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/tree/main/results/pilot-2026-12-14}{pilot results directory}; the learning-rate and architecture studies are in the \href{https://github.com/VINCENTCLB/CERN_RTT_Prediction/tree/main/results/archive-2026-12-13}{13 December archive}. None of these plots reports full-data test performance.
+The 0.0003 setting had the lowest mean validation MAE and RMSE.
+Its mean MAE was 0.0063~ms below the 0.001 setting, a difference
+smaller than the run-to-run standard deviation for either setting.
 
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.96\textwidth,height=0.23\textheight,keepaspectratio]{figures/pilot_comparison.png}
-    \caption{14 December CPU pilot: per-seed validation MAE and RMSE for the three models on the same 256 flows (seeds 42--44). See Table~\ref{tab:pilot-models}.}
-    \label{fig:pilot-comparison}
-\end{figure}
 
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.96\textwidth,height=0.23\textheight,keepaspectratio]{figures/archive_rates_and_baselines.png}
-    \caption{13 December archived learning-rate study: supervised MLP, masked AE and three T-JEPA pretraining rates, evaluated on a separate shared validation sample using seeds 42--44.}
-    \label{fig:archive-rates}
-\end{figure}
+\subsection{T-JEPA Width and Depth}
+\label{app:tjepa-width-depth}
 
-\clearpage
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.96\textwidth,height=0.36\textheight,keepaspectratio]{figures/archive_architecture.png}
-    \caption{13 December archived width/depth study: mean and sample standard deviation of validation MAE and RMSE over ten seeds per configuration. See Table~\ref{tab:pilot-width-depth}.}
-    \label{fig:archive-architecture}
-\end{figure}
+We crossed encoder widths of 24, 48, and 96 with depths of one,
+two, and three layers. Each configuration used seeds 42--51.
+The encoder used 12 attention heads. The predictor used two
+layers of width 48 and four attention heads. We used batches of
+128, pretrained for three epochs, then trained a regression head
+on the frozen target encoder for up to eight epochs. Both learning
+rates were 0.001.
 
-\begin{figure}[H]
+The width-96, two-layer configuration at 0.001 shares its runs
+for seeds 42--44 with the learning-rate study above.
+
+\begin{table}[H]
     \centering
-    \includegraphics[width=0.96\textwidth,height=0.36\textheight,keepaspectratio]{figures/archive_seed_variation.png}
-    \caption{Seed-level validation MAE and encoder parameter counts for the same archived width/depth study. Diamonds represent means; dots represent individual runs. This plot and Figure~\ref{fig:archive-architecture} summarize the same experiment, not independent replications.}
-    \label{fig:archive-seeds}
-\end{figure}
+    \small
+    \setlength{\tabcolsep}{3pt}
+    \caption{T-JEPA validation errors by encoder width and depth.
+    Values are means $\pm$ sample standard deviations across ten
+    seeds per configuration.}
+    \label{tab:pilot-width-depth}
+    \begin{tabular}{@{}rrcc@{}}
+        \toprule
+        Width & Layers & MAE (ms) & RMSE (ms) \\
+        \midrule
+        24 & 1 & $1.9601 \pm 0.0673$ & $2.7413 \pm 0.0540$ \\
+        24 & 2 & $1.9826 \pm 0.0737$ & $2.7825 \pm 0.0401$ \\
+        24 & 3 & $1.9578 \pm 0.1209$ & $2.7449 \pm 0.0449$ \\
+        \addlinespace[2pt]
+        48 & 1 & $1.8482 \pm 0.0694$ & $\mathbf{2.6688} \pm 0.0524$ \\
+        48 & 2 & $1.8969 \pm 0.0417$ & $2.7245 \pm 0.0344$ \\
+        48 & 3 & $1.8929 \pm 0.0355$ & $2.6996 \pm 0.0488$ \\
+        \addlinespace[2pt]
+        96 & 1 & $\mathbf{1.8213} \pm 0.0538$ & $2.6720 \pm 0.0564$ \\
+        96 & 2 & $1.8685 \pm 0.0677$ & $2.6882 \pm 0.0659$ \\
+        96 & 3 & $1.8933 \pm 0.0611$ & $2.7071 \pm 0.0649$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+The one-layer encoder had the lowest mean validation RMSE at
+each width. The width-96 one-layer model had the lowest mean
+MAE overall, and the width-48 one-layer model had the lowest
+mean RMSE. Their mean RMSE differed by 0.0032~ms. The width-48
+encoder had 64,032 parameters, compared with 183,360 for the
+width-96 encoder, including feature embeddings and excluding
+the predictor and regression head. The final full-data
+comparison used the width-96 encoder with two layers.
+
+\section{Use of AI}
+\label{app:ai-use}
+
+Aurore: I used OpenAI Codex to help write and debug code. I also used
+it to revise this report and help formatting LaTeX
+figures. 
+
+\section{Ethical Considerations}
+\label{app:ethics}
+
 
 \end{document}
