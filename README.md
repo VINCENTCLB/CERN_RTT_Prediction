@@ -1,5 +1,29 @@
 # CERN_RTT_Prediction
 
+## Set up and test locally
+
+Install Python 3.12 and uv. Run from the repository root.
+
+```sh
+uv sync --locked
+uv run --locked python -m pytest -q tests
+```
+
+Pytest collects both pytest functions and `unittest` test cases. The tests create
+their own data. `tests/test_full_jepa.py` is a separate script that needs the
+course dataset.
+
+### CPU smoke check
+
+```sh
+uv run --locked python -m pytest -q tests/test_jepa_sweep.py::test_sample_is_prepared_once_for_all_seeds
+```
+
+The check generates one training flow and one validation flow. It prepares the
+sample once, then runs one T-JEPA pretraining epoch and one probe epoch for each
+of two seeds. It checks that the temporary output contains one prepared cache
+and a `runs.csv` with two validation results.
+
 ## MeluXina
 
 Run these commands from the repository root with the raw release in
@@ -41,36 +65,17 @@ An interrupted AE probe starts again from the selected encoder.
 
 ## Local runs
 
-Run commands from the repository root:
+Put the course release in `student_dataset/`. Preparation uses `flows.parquet`
+and `splits.json` from that directory. Keep the dataset and generated caches
+local. Follow the workflow guides for exact commands and outputs.
 
-```powershell
-python -m MLP.prepare --dataset-dir student_dataset --output-dir data/full_mlp_16_24
-python -m MLP.train --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --loss mae --epochs 12 --seed 42
-python -m MLP.prepare_sample --dataset-dir student_dataset --output-dir data/MLP-sample
-python -m MLP.experiments.prefix_ablation --sample-dir data/MLP-sample --preprocessor-dir data/full_mlp_16_24 --output-dir data/MLP-sample/new_prefix_ablation
-python -m MLP.experiments.regularization --sample-dir data/MLP-sample --preprocessor-dir data/full_mlp_16_24 --output-dir data/MLP-sample/new_regularization
-python -m tiny_jepa.prepare --help
-python -m tiny_jepa.run --help
-```
+- `MLP/` prepares the shared data and runs the [MLP baseline](docs/full_mlp.md).
+- `T_JEPA/` runs [T-JEPA training](docs/jepa.md), [learning-rate sweeps](docs/jepa_sweep.md), and [architecture sweeps](docs/jepa_architecture.md).
+- `autoencoder/` runs [masked autoencoder pretraining](docs/ae_pretrain.md) and [frozen-encoder probes](docs/ae_probe.md).
+- `tiny_jepa/` contains the [Kora prototype](docs/kora_preprocessing_jepa.md).
+- `processing/` reads the raw flows, builds features, and checks prepared files.
 
-```mark
-CERN_RTT_Prediction/
-├── MLP/
-│   ├── experiments/
-│   │   ├── prefix_ablation.py  # compare IPv4/IPv6 prefix pairs on the sample
-│   │   ├── regularization.py   # compare regularization
-│   │   └── sample.py           # shared sample training, scoring, and plotting code
-│   ├── batches.py              # read prepared Parquet data in training batches
-│   ├── model.py  
-│   ├── prepare.py              # build the full train, validation, and test data
-│   ├── prepare_sample.py       # select raw flows for the sample experiments
-│   └── train.py  
-└── processing/
-    ├── feature_builder.py     # filter eligible flows and extract source features and labels
-    ├── flow_data.py           # open raw flows and read the UTC split boundaries
-    ├── ip_addresses.py        # convert IP addresses to IPv4 and IPv6 specific prefixes
-    ├── preprocessor.py         # fit training-only scales and category vocabularies;
-    │                           # transform flows into model inputs
-    └── zero_rtt_audit.py      # report zero final RTT values (suspicious)
-
-```
+See the [results index](results/README.md) for published comparisons. The
+[validation pilot](results/pilot-2026-12-14/README.md) records the revision,
+sample sizes, seeds, settings, and commands. See the
+[held-out test notes](results/full-test/README.md) for the separate test-set results.

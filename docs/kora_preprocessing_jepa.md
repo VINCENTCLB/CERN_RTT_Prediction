@@ -28,7 +28,7 @@ python -m tiny_jepa.run \
   --epochs 3 --head-epochs 8 --batch-size 128 --seed 42
 ```
 
-Add `--save-model` to the second command to save a local checkpoint. Use a new results directory for each run. `tiny_jepa.prepare` refuses to overwrite its existing outputs. Run the tests with `python -m unittest discover -s tests -v`.
+Add `--save-model` to the second command to save a local checkpoint. Use a new results directory for each run. `tiny_jepa.prepare` refuses to overwrite its existing outputs. See the [project test instructions](../README.md#set-up-and-test-locally).
 
 ## Data and preprocessing
 

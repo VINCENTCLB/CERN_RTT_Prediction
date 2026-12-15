@@ -1,4 +1,4 @@
-"""Pretrain on the feature-only files produced by the shared MLP pipeline."""
+"""Pretrain on the feature-only files produced by shared data preparation."""
 
 import argparse
 import hashlib
@@ -10,10 +10,10 @@ import torch
 import yaml
 
 from autoencoder.model import MaskedAutoencoder
+from processing.feature_batches import read_features
 from processing.prepared_files import check_split
 from processing.preprocessor import FullPreprocessor
 from processing.training import progress, restore_pretraining, save_pretraining
-from tiny_jepa.run import read_features
 
 
 def reconstruction_epoch(model, path, config, kwargs, device, optimizer=None):

@@ -7,15 +7,15 @@ import csv
 import hashlib
 import json
 import sys
+from dataclasses import asdict
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
-from typing import Callable
 from architecture.model import (
     ftransformer_base,
     ftransformer_large,
@@ -23,21 +23,23 @@ from architecture.model import (
     ftransformer_tiny,
     netflow_predictor,
 )
-from MLP.prepare import FullDataPreparation
-from MLP.prepare_sample import prepare_sample
+from processing.prepare import FullDataPreparation
+from processing.prepare_sample import prepare_sample
 from processing.preprocessor import FullPreprocessor, parse_flow_starts
-from processing.training import FrozenBatches, progress, restore_pretraining, save_pretraining
+from processing.training import (
+    FrozenBatches,
+    progress,
+    restore_pretraining,
+    save_pretraining,
+)
 from T_JEPA.batch_JEPA import LabeledBatches, new_pair_metadata
+from T_JEPA.config import JepaExperimentConfig, MaskSamplerFn
 from T_JEPA.JEPA import JEPA
 from T_JEPA.plotting import JepaPlotter
-
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-
-
-MaskSamplerFn = Callable[[int, int, torch.device], tuple[torch.Tensor, torch.Tensor]]
 
 
 def default_disjoint_mask_sampler(
@@ -57,71 +59,6 @@ def default_disjoint_mask_sampler(
         return ctx_masks, tgt_masks
 
     return _sample
-
-@dataclass
-class JepaExperimentConfig:
-    """All tunable hyperparameters and paths for a modular JEPA experiment."""
-
-    output_dir: Path
-
-    # Data sources: either supply an existing `prepared_dir` with {split}_features.parquet &
-    # {split}_targets.parquet, or supply `dataset_dir` to prepare sample/full data into `prepared_dir`.
-    prepared_dir: Path | None = None
-    dataset_dir: Path | None = None
-    use_sample_prep: bool = True
-    sample_train_rows: int = 2000
-    sample_val_rows: int = 500
-    sample_hash_threshold: int = 100
-
-    # Batching & general training
-    batch_size: int = 1024
-    seed: int = 42
-    patience: int = 3
-    max_eval_train_batches: int | None = 128
-    device: str = "auto"
-    save_plots: bool = True
-
-    # Encoder & predictor architecture hyperparameters
-    encoder_variant: str = "tiny"
-    encoder_depth: int = 2
-    predictor_embed_dim: int = 48
-    predictor_depth: int = 2
-    predictor_num_heads: int = 4
-    head_hidden_dim: int = 128
-
-    # Phase 1: JEPA pretraining hyperparameters
-    pretrain_epochs: int = 2
-    pretrain_lr: float = 1e-3
-    pretrain_weight_decay: float = 0.0
-    context_ratio: float = 0.6
-    target_ratio: float = 0.4
-    ema_tau: float = 0.996
-    ema_tau_end: float | None = 0.999
-    loss_type: str = "smooth_l1"
-    huber_beta: float = 1.0
-    normalize_targets: bool = True
-    log_collapse_every: int = 10
-
-    # Phase 2: Downstream delta_rtt fine-tuning / probing hyperparameters
-    finetune_epochs: int = 2
-    head_lr: float = 1e-3
-    encoder_lr: float = 1e-4
-    finetune_weight_decay: float = 0.0
-    freeze_encoder: bool = True
-    use_target_encoder: bool = True
-    cache_embeddings: bool = False
-
-    # Optional custom callables for advanced experimentation
-    encoder_builder: Callable[[list[int], int], torch.nn.Module] | None = field(
-        default=None, repr=False
-    )
-    predictor_builder: Callable[[int, int], torch.nn.Module] | None = field(
-        default=None, repr=False
-    )
-    mask_sampler: MaskSamplerFn | None = field(default=None, repr=False)
-
-    # Sweeps use validation for selection and leave the test files unopened.
-    include_test: bool = True
 
 
 class JepaPipelineRunner:
@@ -950,42 +887,120 @@ class JepaPipelineRunner:
 def parse_args() -> JepaExperimentConfig:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--prepared-dir", type=Path, default=None)
-    parser.add_argument("--dataset-dir", type=Path, default=None)
-    parser.add_argument("--full-prep", action="store_true", help="Use prepare.py full flow instead of sample")
-    parser.add_argument("--sample-train-rows", type=int, default=2000)
-    parser.add_argument("--sample-val-rows", type=int, default=500)
-    parser.add_argument("--sample-hash-threshold", type=int, default=100)
+    parser.add_argument(
+        "--prepared-dir", type=Path, default=JepaExperimentConfig.prepared_dir
+    )
+    parser.add_argument(
+        "--dataset-dir", type=Path, default=JepaExperimentConfig.dataset_dir
+    )
+    parser.add_argument(
+        "--full-prep",
+        action="store_true",
+        default=not JepaExperimentConfig.use_sample_prep,
+        help="Use prepare.py full flow instead of sample",
+    )
+    parser.add_argument(
+        "--sample-train-rows", type=int, default=JepaExperimentConfig.sample_train_rows
+    )
+    parser.add_argument(
+        "--sample-val-rows", type=int, default=JepaExperimentConfig.sample_val_rows
+    )
+    parser.add_argument(
+        "--sample-hash-threshold",
+        type=int,
+        default=JepaExperimentConfig.sample_hash_threshold,
+    )
 
-    parser.add_argument("--batch-size", type=int, default=JepaExperimentConfig.batch_size)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--patience", type=int, default=3)
-    parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument(
+        "--batch-size", type=int, default=JepaExperimentConfig.batch_size
+    )
+    parser.add_argument("--seed", type=int, default=JepaExperimentConfig.seed)
+    parser.add_argument("--patience", type=int, default=JepaExperimentConfig.patience)
+    parser.add_argument("--device", type=str, default=JepaExperimentConfig.device)
 
-    parser.add_argument("--encoder-depth", type=int, default=2)
-    parser.add_argument("--predictor-embed-dim", type=int, default=48)
-    parser.add_argument("--predictor-depth", type=int, default=2)
-    parser.add_argument("--predictor-num-heads", type=int, default=4)
-    parser.add_argument("--head-hidden-dim", type=int, default=128)
+    parser.add_argument(
+        "--encoder-depth", type=int, default=JepaExperimentConfig.encoder_depth
+    )
+    parser.add_argument(
+        "--predictor-embed-dim",
+        type=int,
+        default=JepaExperimentConfig.predictor_embed_dim,
+    )
+    parser.add_argument(
+        "--predictor-depth", type=int, default=JepaExperimentConfig.predictor_depth
+    )
+    parser.add_argument(
+        "--predictor-num-heads",
+        type=int,
+        default=JepaExperimentConfig.predictor_num_heads,
+    )
+    parser.add_argument(
+        "--head-hidden-dim", type=int, default=JepaExperimentConfig.head_hidden_dim
+    )
 
-    parser.add_argument("--pretrain-epochs", type=int, default=2)
-    parser.add_argument("--pretrain-lr", type=float, default=1e-3)
-    parser.add_argument("--pretrain-weight-decay", type=float, default=0.0)
-    parser.add_argument("--context-ratio", type=float, default=0.6)
-    parser.add_argument("--target-ratio", type=float, default=0.4)
-    parser.add_argument("--ema-tau", type=float, default=0.996)
-    parser.add_argument("--ema-tau-end", type=float, default=0.999)
-    parser.add_argument("--loss-type", choices=("smooth_l1", "mse", "l1"), default="smooth_l1")
-    parser.add_argument("--huber-beta", type=float, default=1.0)
-    parser.add_argument("--no-normalize-targets", action="store_true")
+    parser.add_argument(
+        "--pretrain-epochs", type=int, default=JepaExperimentConfig.pretrain_epochs
+    )
+    parser.add_argument(
+        "--pretrain-lr", type=float, default=JepaExperimentConfig.pretrain_lr
+    )
+    parser.add_argument(
+        "--pretrain-weight-decay",
+        type=float,
+        default=JepaExperimentConfig.pretrain_weight_decay,
+    )
+    parser.add_argument(
+        "--context-ratio", type=float, default=JepaExperimentConfig.context_ratio
+    )
+    parser.add_argument(
+        "--target-ratio", type=float, default=JepaExperimentConfig.target_ratio
+    )
+    parser.add_argument("--ema-tau", type=float, default=JepaExperimentConfig.ema_tau)
+    parser.add_argument(
+        "--ema-tau-end", type=float, default=JepaExperimentConfig.ema_tau_end
+    )
+    parser.add_argument(
+        "--loss-type",
+        choices=("smooth_l1", "mse", "l1"),
+        default=JepaExperimentConfig.loss_type,
+    )
+    parser.add_argument(
+        "--huber-beta", type=float, default=JepaExperimentConfig.huber_beta
+    )
+    parser.add_argument(
+        "--no-normalize-targets",
+        action="store_true",
+        default=not JepaExperimentConfig.normalize_targets,
+    )
 
-    parser.add_argument("--finetune-epochs", type=int, default=2)
-    parser.add_argument("--head-lr", type=float, default=1e-3)
-    parser.add_argument("--encoder-lr", type=float, default=1e-4)
-    parser.add_argument("--finetune-weight-decay", type=float, default=0.0)
-    parser.add_argument("--unfreeze-encoder", action="store_true")
-    parser.add_argument("--cache-embeddings", action="store_true", help="Cache frozen train and validation encodings in RAM")
-    parser.add_argument("--use-context-encoder", action="store_true")
+    parser.add_argument(
+        "--finetune-epochs", type=int, default=JepaExperimentConfig.finetune_epochs
+    )
+    parser.add_argument("--head-lr", type=float, default=JepaExperimentConfig.head_lr)
+    parser.add_argument(
+        "--encoder-lr", type=float, default=JepaExperimentConfig.encoder_lr
+    )
+    parser.add_argument(
+        "--finetune-weight-decay",
+        type=float,
+        default=JepaExperimentConfig.finetune_weight_decay,
+    )
+    parser.add_argument(
+        "--unfreeze-encoder",
+        action="store_true",
+        default=not JepaExperimentConfig.freeze_encoder,
+    )
+    parser.add_argument(
+        "--cache-embeddings",
+        action="store_true",
+        default=JepaExperimentConfig.cache_embeddings,
+        help="Cache frozen train and validation encodings in RAM",
+    )
+    parser.add_argument(
+        "--use-context-encoder",
+        action="store_true",
+        default=not JepaExperimentConfig.use_target_encoder,
+    )
     parser.add_argument("--resume", action="store_true")
 
     args = parser.parse_args()

@@ -114,6 +114,16 @@ uv run --locked pre-commit install
 The hook runs `ruff check` and `ruff format` on Python files before each
 commit.
 
+## Run the sample experiments
+
+Use the preprocessor saved by the full preparation command above.
+
+```sh
+uv run --locked python -m MLP.prepare_sample --dataset-dir student_dataset --output-dir data/MLP-sample
+uv run --locked python -m MLP.experiments.prefix_ablation --sample-dir data/MLP-sample --preprocessor-dir data/full_mlp_16_24 --output-dir data/MLP-sample/new_prefix_ablation
+uv run --locked python -m MLP.experiments.regularization --sample-dir data/MLP-sample --preprocessor-dir data/full_mlp_16_24 --output-dir data/MLP-sample/new_regularization
+```
+
 ## Why we selected these prefixes (FROM OLD PREPROCESSING)
 
 We tested seven IPv4/IPv6 prefix pairs on the same sample. The sample had

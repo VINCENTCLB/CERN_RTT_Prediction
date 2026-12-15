@@ -32,5 +32,5 @@ Both checkpoint selection and architecture comparison use the validation split. 
 ## Run the focused tests
 
 ```bash
-uv run --locked --with pytest python -m pytest -q tests/test_jepa_architecture.py
+uv run --locked python -m pytest -q tests/test_jepa_architecture.py
 ```

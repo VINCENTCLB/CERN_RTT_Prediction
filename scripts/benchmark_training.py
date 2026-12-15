@@ -9,7 +9,8 @@ import torch
 import yaml
 
 from autoencoder import pretrain, probe
-from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
+from T_JEPA.config import JepaExperimentConfig
+from T_JEPA.run_JEPA import JepaPipelineRunner
 
 
 def benchmark(data, output, train_rows, validation_rows, device):

@@ -5,7 +5,7 @@ Run from the repository root with Python 3.12 and uv. Install the local Ruff hoo
 ~~~sh
 uv sync --locked
 uv run --locked pre-commit install
-uv run --locked python -m unittest discover -s tests -p 'test_autoencoder*.py'
+uv run --locked python -m pytest -q tests -k autoencoder
 ~~~
 
 Use the output of the shared MLP preparation pipeline. The required files are

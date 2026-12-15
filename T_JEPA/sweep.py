@@ -10,7 +10,8 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from T_JEPA.batch_JEPA import check_labeled_pair
-from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
+from T_JEPA.config import JepaExperimentConfig
+from T_JEPA.run_JEPA import JepaPipelineRunner
 
 
 def check_prepared_data(directory):

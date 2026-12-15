@@ -29,7 +29,7 @@ The Firefly student flow dataset contains **67,244,519 reconstructed network flo
 * **`FullPreprocessor` (`processing/preprocessor.py`)**: Fits quartiles (`approx_quantile`) and distinct category vocabularies strictly on `WHERE split = 'train'`, reserves `0` for `<MISSING>` (`isna()`) and `1` for `<UNK>` (`category_sizes() = len(vocab) + 2`), transforms batches into `float32` numeric arrays (`(x - median) / scale`) and `int64` category arrays, stores `target_center` and `target_scale`, and persists state to `preprocessor.json`.
 * **`prepare.py` (`FullDataPreparation`)**: Builds full eligible split caches (`source.parquet`, `preprocessor.json`, `preparation.json`, and `{split}_features.parquet` + `{split}_targets.parquet` for `train`, `validation`, and `test`).
 * **`prepare_sample.py` (`prepare_sample`)**: Uses DuckDB hash pre-filtering, `splits.json` windows, and eligibility rules to create deterministic `train.parquet`, `validation.parquet`, and `sample.json` subsets (retaining raw IP and metadata columns) for fast debugging and prototyping.
-* **`batch_JEPA.py` / `batch_JEPA_2.py` (`LabeledBatches`)**: Streams `{split}_features.parquet` (and optionally `{split}_targets.parquet` when `include_targets=True`) across row groups with optional shuffling, checking schemas, row counts, row-group counts, `row_id` alignment, finite values, and category bounds.
+* **`batch_JEPA.py` (`LabeledBatches`)**: Streams `{split}_features.parquet` (and optionally `{split}_targets.parquet` when `include_targets=True`) across row groups with optional shuffling, checking schemas, row counts, row-group counts, `row_id` alignment, finite values, and category bounds.
 
 ---
 
@@ -42,7 +42,7 @@ Tabular flow records are unordered columns rather than 2D image patches, so 2D v
 * **Disjoint context & target masks**: Each sample gets visible context column indices (`ctx_masks`) and masked target column indices (`tgt_masks`).
 * **Predictor (`NetFlowTPredictor`)**: Projects encoder tokens into `predictor_embed_dim`, attaches positional/column embeddings for context and masked target positions, concatenates learnable `mask_token` queries for target positions, runs Transformer blocks (`Block`), applies `predictor_norm`, slices the predicted target tokens, and projects back to `embed_dim`.
 
-### How `JEPA` (`JEPA.py` / `JEPA_2.py`) Runs Each Phase
+### How `JEPA` Runs Each Phase
 1. **Phase 1 — Self-supervised pretraining (`pretrain_step` + `update_target_encoder`)**:
    * Runs `target_encoder` (`copy.deepcopy(context_encoder)`, `requires_grad = False`, `eval()`) with `masks=None` under `torch.no_grad()` over all start-event tokens and gathers `z_tgt` at `tgt_masks`.
    * Runs `context_encoder` with gradients on `ctx_masks` to get `z_ctx`, predicts `z_pred = predictor(z_ctx, ctx_masks, tgt_masks)`, optionally LayerNorm-normalizes `z_pred` and `z_tgt`, computes `smooth_l1`, `mse`, or `l1` loss, updates `context_encoder` + `predictor` via optimizer, and updates `target_encoder` via EMA: $\bar{\theta} \leftarrow \tau\bar{\theta} + (1-\tau)\theta$ (with optional cosine annealing from `ema_tau` to `ema_tau_end`).
