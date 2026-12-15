@@ -1,0 +1,97 @@
+Job 5578378 on mel2062 at Mon Dec 14 17:58:50 CET 2026. Results in /mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-5578378
+Resolved 62 packages in 693ms
+Checked 51 packages in 597ms
+Task 0 NVIDIA A100-SXM4-40GB CUDA_VISIBLE_DEVICES 0 PyTorch 2.15.0+cu132
+Task 3 NVIDIA A100-SXM4-40GB CUDA_VISIBLE_DEVICES 3 PyTorch 2.15.0+cu132
+Task 2 NVIDIA A100-SXM4-40GB CUDA_VISIBLE_DEVICES 1 PyTorch 2.15.0+cu132
+Task 1 NVIDIA A100-SXM4-40GB CUDA_VISIBLE_DEVICES 2 PyTorch 2.15.0+cu132
+saved /mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-5578378/prepared.partial.Utt60p/source.parquet
+prepared 1048576
+prepared 2031616
+prepared 3014656
+prepared 4063232
+prepared 5046272
+prepared 6029312
+prepared 7012352
+prepared 8060928
+prepared 9043968
+prepared 10027008
+prepared 11010048
+prepared 12058624
+prepared 13041664
+prepared 14024704
+prepared 15007744
+prepared 16056320
+prepared 17039360
+prepared 18022400
+prepared 19005440
+prepared 20054016
+prepared 21037056
+prepared 22020096
+prepared 23003136
+prepared 24051712
+prepared 25034752
+prepared 26017792
+prepared 27000832
+prepared 28049408
+prepared 29032448
+prepared 30015488
+prepared 31064064
+prepared 32047104
+prepared 33030144
+prepared 34013184
+prepared 35061760
+prepared 36044800
+prepared 37027840
+prepared 38010880
+prepared 39059456
+prepared 40042496
+prepared 41025536
+prepared 42008576
+prepared 43057152
+prepared 44040192
+prepared 45023232
+prepared 46006272
+prepared 47054848
+prepared 48037888
+prepared 49020928
+prepared 50003968
+prepared 51052544
+prepared 52035584
+prepared 53018624
+prepared 54001664
+prepared 55050240
+prepared 56033280
+prepared 57016320
+prepared 58064896
+prepared 59047936
+prepared 60030976
+prepared 61014016
+prepared 62062592
+prepared 63045632
+prepared 64028672
+prepared 65011712
+prepared 66060288
+train 46678966
+validation 9992840
+test 10086493
+GPU task 2 running seed 44 on mel2062 at Mon Dec 14 18:07:54 CET 2026
+Training log /mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-5578378/seed-44/training-5578378.log
+GPU task 1 running seed 43 on mel2062 at Mon Dec 14 18:07:54 CET 2026
+Training log /mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-5578378/seed-43/training-5578378.log
+GPU task 3 running seed 45 on mel2062 at Mon Dec 14 18:07:54 CET 2026
+Training log /mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-5578378/seed-45/training-5578378.log
+GPU task 0 running seed 42 on mel2062 at Mon Dec 14 18:07:54 CET 2026
+Training log /mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-5578378/seed-42/training-5578378.log
+     split           model  seeds    flows  mae_mean  mae_sd  rmse_mean  rmse_sd
+      test          T-JEPA      4 10086493    4.3128  0.2016   228.8631   0.3636
+      test     autoencoder      4 10086493    4.1611  0.0879   228.6233   0.0987
+      test             mlp      4 10086493    4.0124  0.0430   228.5201   0.0292
+      test training_median      4 10086493    5.2363  0.0000   228.5092   0.0000
+      test     zero_change      4 10086493    6.4416  0.0000   228.5772   0.0000
+validation          T-JEPA      4  9992840    2.0040  0.0540    24.7455   0.0880
+validation     autoencoder      4  9992840    1.9428  0.0837    24.8651   0.0981
+validation             mlp      4  9992840    1.8187  0.0126    24.9331   0.1463
+validation training_median      4  9992840    3.2045  0.0000    25.1854   0.0000
+validation     zero_change      4  9992840    3.9500  0.0000    25.3775   0.0000
+Finished at Mon Dec 14 20:33:46 CET 2026. Report: /mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-5578378/report.csv

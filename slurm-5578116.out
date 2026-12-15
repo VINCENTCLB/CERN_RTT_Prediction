@@ -1,0 +1,370 @@
+Job 5578116 on mel2104 at Mon Dec 14 17:05:46 CET 2026. Results in /mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116
+Resolved 62 packages in 399ms
+Checked 51 packages in 649ms
+Task 0 NVIDIA A100-SXM4-40GB CUDA_VISIBLE_DEVICES 0 PyTorch 2.15.0+cu132
+Benchmark AE batch size 128
+AE pretraining epoch 1/1
+train_features | 503,040/1,000,000 rows | 8,261 rows/s | ETA 1.0 min
+train_features | 1,000,000/1,000,000 rows | 9,217 rows/s | ETA 0.0 min
+validation_features | 100,000/100,000 rows | 32,324 rows/s | ETA 0.0 min
+epoch 1 | reconstruction train 0.76649 val 0.99131
+Encoding train | 1,000,000/1,000,000 rows | 831,315 rows/s | ETA 0.0 min
+Encoding validation | 100,000/100,000 rows | 867,584 rows/s | ETA 0.0 min
+AE probe epoch 1 | 1,000,000/1,000,000 rows | 117,413 rows/s | ETA 0.0 min
+AE scoring | 100,000/100,000 rows | 519,126 rows/s | ETA 0.0 min
+AE probe epoch 1 | validation MAE 2.18153
+AE batch 128 | 150.4s | validation MAE 2.18153
+Benchmark AE batch size 512
+AE pretraining epoch 1/1
+train_features | 1,000,000/1,000,000 rows | 54,246 rows/s | ETA 0.0 min
+validation_features | 100,000/100,000 rows | 18,020 rows/s | ETA 0.0 min
+epoch 1 | reconstruction train 0.86281 val 1.02397
+Encoding train | 1,000,000/1,000,000 rows | 747,107 rows/s | ETA 0.0 min
+Encoding validation | 100,000/100,000 rows | 615,721 rows/s | ETA 0.0 min
+AE probe epoch 1 | 1,000,000/1,000,000 rows | 114,397 rows/s | ETA 0.0 min
+AE scoring | 100,000/100,000 rows | 175,253 rows/s | ETA 0.0 min
+AE probe epoch 1 | validation MAE 2.21740
+AE batch 512 | 37.1s | validation MAE 2.21740
+Benchmark AE batch size 1024
+AE pretraining epoch 1/1
+train_features | 1,000,000/1,000,000 rows | 85,284 rows/s | ETA 0.0 min
+validation_features | 100,000/100,000 rows | 36,428 rows/s | ETA 0.0 min
+epoch 1 | reconstruction train 0.93396 val 1.01721
+Encoding train | 1,000,000/1,000,000 rows | 860,116 rows/s | ETA 0.0 min
+Encoding validation | 100,000/100,000 rows | 634,833 rows/s | ETA 0.0 min
+AE probe epoch 1 | 1,000,000/1,000,000 rows | 108,405 rows/s | ETA 0.0 min
+AE scoring | 100,000/100,000 rows | 367,251 rows/s | ETA 0.0 min
+AE probe epoch 1 | validation MAE 2.24546
+AE batch 1024 | 27.6s | validation MAE 2.24546
+Benchmark AE batch size 2048
+AE pretraining epoch 1/1
+train_features | 1,000,000/1,000,000 rows | 177,075 rows/s | ETA 0.0 min
+validation_features | 100,000/100,000 rows | 46,741 rows/s | ETA 0.0 min
+epoch 1 | reconstruction train 1.05264 val 0.96698
+Encoding train | 1,000,000/1,000,000 rows | 1,003,935 rows/s | ETA 0.0 min
+Encoding validation | 100,000/100,000 rows | 996,722 rows/s | ETA 0.0 min
+AE probe epoch 1 | 1,000,000/1,000,000 rows | 119,739 rows/s | ETA 0.0 min
+AE scoring | 100,000/100,000 rows | 666,103 rows/s | ETA 0.0 min
+AE probe epoch 1 | validation MAE 2.18855
+AE batch 2048 | 18.3s | validation MAE 2.18855
+Benchmark T-JEPA batch size 256
+T-JEPA pretraining epoch 1 | 700,672/1,000,000 rows | 11,676 rows/s | ETA 0.4 min
+T-JEPA pretraining epoch 1 | 1,000,000/1,000,000 rows | 11,331 rows/s | ETA 0.0 min
+T-JEPA validation | 100,000/100,000 rows | 29,887 rows/s | ETA 0.0 min
+[Pretrain] epoch=1/1 loss=0.0221 collapse={'feat_std': 0.7358638048171997, 'effective_rank': 12.601851602269653}
+Encoding train | 1,000,000/1,000,000 rows | 385,807 rows/s | ETA 0.0 min
+Encoding validation | 100,000/100,000 rows | 402,134 rows/s | ETA 0.0 min
+T-JEPA supervised epoch 1 | 1,000,000/1,000,000 rows | 145,361 rows/s | ETA 0.0 min
+T-JEPA scoring validation | 100,000/100,000 rows | 531,165 rows/s | ETA 0.0 min
+[Finetune] epoch=1/1 metric_mae=2.3924
+Best checkpoint saved at epoch 1 with MAE=2.3924
+T-JEPA scoring validation | 100,000/100,000 rows | 539,420 rows/s | ETA 0.0 min
+{
+  "rows": {
+    "train": 1000000,
+    "validation": 100000
+  },
+  "validation_pair_id": "c8ae1a1fe4874e5e80cc26b0796d370e",
+  "preprocessor_hash": "ede05340f4561e7a23fbb6910a8c696235654cd572386426b2f542dfa7962a95",
+  "best_epoch": 1,
+  "stopped_epoch": 1,
+  "stop_reason": "max_epochs",
+  "config": {
+    "output_dir": "/mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116/T-JEPA-256",
+    "prepared_dir": "/mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116/prepared_cache",
+    "dataset_dir": null,
+    "use_sample_prep": true,
+    "sample_train_rows": 2000,
+    "sample_val_rows": 500,
+    "sample_hash_threshold": 100,
+    "batch_size": 256,
+    "seed": 42,
+    "patience": 3,
+    "max_eval_train_batches": 128,
+    "device": "cuda",
+    "save_plots": false,
+    "encoder_variant": "tiny",
+    "encoder_depth": 2,
+    "predictor_embed_dim": 48,
+    "predictor_depth": 2,
+    "predictor_num_heads": 4,
+    "head_hidden_dim": 128,
+    "pretrain_epochs": 1,
+    "pretrain_lr": 0.001,
+    "pretrain_weight_decay": 0.0,
+    "context_ratio": 0.6,
+    "target_ratio": 0.4,
+    "ema_tau": 0.996,
+    "ema_tau_end": 0.999,
+    "loss_type": "smooth_l1",
+    "huber_beta": 1.0,
+    "normalize_targets": true,
+    "log_collapse_every": 10,
+    "finetune_epochs": 1,
+    "head_lr": 0.001,
+    "encoder_lr": 0.0001,
+    "finetune_weight_decay": 0.0,
+    "freeze_encoder": true,
+    "use_target_encoder": true,
+    "cache_embeddings": true,
+    "encoder_builder": null,
+    "predictor_builder": null,
+    "mask_sampler": null,
+    "include_test": false
+  },
+  "validation": {
+    "jepa": {
+      "mae": 2.3923626470194224,
+      "rmse": 89.40425247048472
+    },
+    "zero_change": {
+      "mae": 4.1751228099999995,
+      "rmse": 89.50295465059358
+    },
+    "training_median": {
+      "mae": 3.4280498849908105,
+      "rmse": 89.43734053117329
+    }
+  }
+}
+T-JEPA batch 256 | 105.2s | validation MAE 2.39236
+Benchmark T-JEPA batch size 512
+T-JEPA pretraining epoch 1 | 1,000,000/1,000,000 rows | 22,678 rows/s | ETA 0.0 min
+T-JEPA validation | 100,000/100,000 rows | 34,935 rows/s | ETA 0.0 min
+[Pretrain] epoch=1/1 loss=0.0339 collapse={'feat_std': 0.7877335548400879, 'effective_rank': 16.6839775955866}
+Encoding train | 1,000,000/1,000,000 rows | 389,853 rows/s | ETA 0.0 min
+Encoding validation | 100,000/100,000 rows | 401,539 rows/s | ETA 0.0 min
+T-JEPA supervised epoch 1 | 1,000,000/1,000,000 rows | 352,766 rows/s | ETA 0.0 min
+T-JEPA scoring validation | 100,000/100,000 rows | 1,607,496 rows/s | ETA 0.0 min
+[Finetune] epoch=1/1 metric_mae=2.4314
+Best checkpoint saved at epoch 1 with MAE=2.4314
+T-JEPA scoring validation | 100,000/100,000 rows | 1,758,137 rows/s | ETA 0.0 min
+{
+  "rows": {
+    "train": 1000000,
+    "validation": 100000
+  },
+  "validation_pair_id": "c8ae1a1fe4874e5e80cc26b0796d370e",
+  "preprocessor_hash": "ede05340f4561e7a23fbb6910a8c696235654cd572386426b2f542dfa7962a95",
+  "best_epoch": 1,
+  "stopped_epoch": 1,
+  "stop_reason": "max_epochs",
+  "config": {
+    "output_dir": "/mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116/T-JEPA-512",
+    "prepared_dir": "/mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116/prepared_cache",
+    "dataset_dir": null,
+    "use_sample_prep": true,
+    "sample_train_rows": 2000,
+    "sample_val_rows": 500,
+    "sample_hash_threshold": 100,
+    "batch_size": 512,
+    "seed": 42,
+    "patience": 3,
+    "max_eval_train_batches": 128,
+    "device": "cuda",
+    "save_plots": false,
+    "encoder_variant": "tiny",
+    "encoder_depth": 2,
+    "predictor_embed_dim": 48,
+    "predictor_depth": 2,
+    "predictor_num_heads": 4,
+    "head_hidden_dim": 128,
+    "pretrain_epochs": 1,
+    "pretrain_lr": 0.001,
+    "pretrain_weight_decay": 0.0,
+    "context_ratio": 0.6,
+    "target_ratio": 0.4,
+    "ema_tau": 0.996,
+    "ema_tau_end": 0.999,
+    "loss_type": "smooth_l1",
+    "huber_beta": 1.0,
+    "normalize_targets": true,
+    "log_collapse_every": 10,
+    "finetune_epochs": 1,
+    "head_lr": 0.001,
+    "encoder_lr": 0.0001,
+    "finetune_weight_decay": 0.0,
+    "freeze_encoder": true,
+    "use_target_encoder": true,
+    "cache_embeddings": true,
+    "encoder_builder": null,
+    "predictor_builder": null,
+    "mask_sampler": null,
+    "include_test": false
+  },
+  "validation": {
+    "jepa": {
+      "mae": 2.4314078957084453,
+      "rmse": 89.40765136072056
+    },
+    "zero_change": {
+      "mae": 4.175122809999998,
+      "rmse": 89.50295465059358
+    },
+    "training_median": {
+      "mae": 3.4280498849908074,
+      "rmse": 89.43734053117329
+    }
+  }
+}
+T-JEPA batch 512 | 55.3s | validation MAE 2.43141
+Benchmark T-JEPA batch size 1024
+T-JEPA pretraining epoch 1 | 1,000,000/1,000,000 rows | 46,278 rows/s | ETA 0.0 min
+T-JEPA validation | 100,000/100,000 rows | 60,745 rows/s | ETA 0.0 min
+[Pretrain] epoch=1/1 loss=0.0291 collapse={'feat_std': 0.6967335939407349, 'effective_rank': 12.74531952686876}
+Encoding train | 1,000,000/1,000,000 rows | 396,529 rows/s | ETA 0.0 min
+Encoding validation | 100,000/100,000 rows | 404,010 rows/s | ETA 0.0 min
+T-JEPA supervised epoch 1 | 1,000,000/1,000,000 rows | 737,564 rows/s | ETA 0.0 min
+T-JEPA scoring validation | 100,000/100,000 rows | 2,838,091 rows/s | ETA 0.0 min
+[Finetune] epoch=1/1 metric_mae=2.3899
+Best checkpoint saved at epoch 1 with MAE=2.3899
+T-JEPA scoring validation | 100,000/100,000 rows | 3,112,768 rows/s | ETA 0.0 min
+{
+  "rows": {
+    "train": 1000000,
+    "validation": 100000
+  },
+  "validation_pair_id": "c8ae1a1fe4874e5e80cc26b0796d370e",
+  "preprocessor_hash": "ede05340f4561e7a23fbb6910a8c696235654cd572386426b2f542dfa7962a95",
+  "best_epoch": 1,
+  "stopped_epoch": 1,
+  "stop_reason": "max_epochs",
+  "config": {
+    "output_dir": "/mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116/T-JEPA-1024",
+    "prepared_dir": "/mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116/prepared_cache",
+    "dataset_dir": null,
+    "use_sample_prep": true,
+    "sample_train_rows": 2000,
+    "sample_val_rows": 500,
+    "sample_hash_threshold": 100,
+    "batch_size": 1024,
+    "seed": 42,
+    "patience": 3,
+    "max_eval_train_batches": 128,
+    "device": "cuda",
+    "save_plots": false,
+    "encoder_variant": "tiny",
+    "encoder_depth": 2,
+    "predictor_embed_dim": 48,
+    "predictor_depth": 2,
+    "predictor_num_heads": 4,
+    "head_hidden_dim": 128,
+    "pretrain_epochs": 1,
+    "pretrain_lr": 0.001,
+    "pretrain_weight_decay": 0.0,
+    "context_ratio": 0.6,
+    "target_ratio": 0.4,
+    "ema_tau": 0.996,
+    "ema_tau_end": 0.999,
+    "loss_type": "smooth_l1",
+    "huber_beta": 1.0,
+    "normalize_targets": true,
+    "log_collapse_every": 10,
+    "finetune_epochs": 1,
+    "head_lr": 0.001,
+    "encoder_lr": 0.0001,
+    "finetune_weight_decay": 0.0,
+    "freeze_encoder": true,
+    "use_target_encoder": true,
+    "cache_embeddings": true,
+    "encoder_builder": null,
+    "predictor_builder": null,
+    "mask_sampler": null,
+    "include_test": false
+  },
+  "validation": {
+    "jepa": {
+      "mae": 2.38985231980034,
+      "rmse": 89.40891628187352
+    },
+    "zero_change": {
+      "mae": 4.175122809999999,
+      "rmse": 89.50295465059358
+    },
+    "training_median": {
+      "mae": 3.4280498849908083,
+      "rmse": 89.43734053117329
+    }
+  }
+}
+T-JEPA batch 1024 | 29.4s | validation MAE 2.38985
+Benchmark T-JEPA batch size 2048
+T-JEPA pretraining epoch 1 | 1,000,000/1,000,000 rows | 93,739 rows/s | ETA 0.0 min
+T-JEPA validation | 100,000/100,000 rows | 108,550 rows/s | ETA 0.0 min
+[Pretrain] epoch=1/1 loss=0.0365 collapse={'feat_std': 0.2649950385093689, 'effective_rank': 16.199328757718177}
+Encoding train | 1,000,000/1,000,000 rows | 403,363 rows/s | ETA 0.0 min
+Encoding validation | 100,000/100,000 rows | 399,689 rows/s | ETA 0.0 min
+T-JEPA supervised epoch 1 | 1,000,000/1,000,000 rows | 1,269,685 rows/s | ETA 0.0 min
+T-JEPA scoring validation | 100,000/100,000 rows | 4,732,484 rows/s | ETA 0.0 min
+[Finetune] epoch=1/1 metric_mae=2.5696
+Best checkpoint saved at epoch 1 with MAE=2.5696
+T-JEPA scoring validation | 100,000/100,000 rows | 4,174,013 rows/s | ETA 0.0 min
+{
+  "rows": {
+    "train": 1000000,
+    "validation": 100000
+  },
+  "validation_pair_id": "c8ae1a1fe4874e5e80cc26b0796d370e",
+  "preprocessor_hash": "ede05340f4561e7a23fbb6910a8c696235654cd572386426b2f542dfa7962a95",
+  "best_epoch": 1,
+  "stopped_epoch": 1,
+  "stop_reason": "max_epochs",
+  "config": {
+    "output_dir": "/mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116/T-JEPA-2048",
+    "prepared_dir": "/mnt/tier2/users/u104197/CERN_RTT_Prediction/data/meluxina-benchmark-5578116/prepared_cache",
+    "dataset_dir": null,
+    "use_sample_prep": true,
+    "sample_train_rows": 2000,
+    "sample_val_rows": 500,
+    "sample_hash_threshold": 100,
+    "batch_size": 2048,
+    "seed": 42,
+    "patience": 3,
+    "max_eval_train_batches": 128,
+    "device": "cuda",
+    "save_plots": false,
+    "encoder_variant": "tiny",
+    "encoder_depth": 2,
+    "predictor_embed_dim": 48,
+    "predictor_depth": 2,
+    "predictor_num_heads": 4,
+    "head_hidden_dim": 128,
+    "pretrain_epochs": 1,
+    "pretrain_lr": 0.001,
+    "pretrain_weight_decay": 0.0,
+    "context_ratio": 0.6,
+    "target_ratio": 0.4,
+    "ema_tau": 0.996,
+    "ema_tau_end": 0.999,
+    "loss_type": "smooth_l1",
+    "huber_beta": 1.0,
+    "normalize_targets": true,
+    "log_collapse_every": 10,
+    "finetune_epochs": 1,
+    "head_lr": 0.001,
+    "encoder_lr": 0.0001,
+    "finetune_weight_decay": 0.0,
+    "freeze_encoder": true,
+    "use_target_encoder": true,
+    "cache_embeddings": true,
+    "encoder_builder": null,
+    "predictor_builder": null,
+    "mask_sampler": null,
+    "include_test": false
+  },
+  "validation": {
+    "jepa": {
+      "mae": 2.5696379900945665,
+      "rmse": 89.4142315908407
+    },
+    "zero_change": {
+      "mae": 4.1751228099999995,
+      "rmse": 89.50295465059358
+    },
+    "training_median": {
+      "mae": 3.42804988499081,
+      "rmse": 89.4373405311733
+    }
+  }
+}
+T-JEPA batch 2048 | 16.3s | validation MAE 2.56964
