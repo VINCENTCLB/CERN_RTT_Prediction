@@ -73,5 +73,5 @@ class JepaExperimentConfig:
     )
     mask_sampler: MaskSamplerFn | None = field(default=None, repr=False)
 
-    # Sweeps use validation for selection and leave the test files unopened.
-    include_test: bool = True
+    # Open the test split only for final evaluation of the selected checkpoint.
+    include_test: bool = False

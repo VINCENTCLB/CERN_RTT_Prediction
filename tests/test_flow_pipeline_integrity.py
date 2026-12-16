@@ -114,7 +114,11 @@ def test_frozen_cache_preserves_batches_and_scores(cache, tmp_path):
             cache_embeddings=cached,
         )
         runner = jepa(
-            tmp_path / f"jepa-{cached}", cache, batch_size=2, cache_embeddings=cached
+            tmp_path / f"jepa-{cached}",
+            cache,
+            batch_size=2,
+            cache_embeddings=cached,
+            include_test=True,
         )
         results = runner.run()
         return [e["mae"] for e in scores["history"]] + [
@@ -269,12 +273,8 @@ def test_empty_test_cannot_report_perfect_scores(cache, tmp_path):
     summary = json.loads(path.read_text())
     summary["counts"]["test"] = 0
     path.write_text(json.dumps(summary))
-    try:
-        result = jepa(tmp_path / "run", cache).run()
-    except ValueError as error:
-        assert "test" in str(error).lower()
-    else:
-        assert result.get("test") is None, result["test"]
+    with pytest.raises(ValueError, match="[Tt]est"):
+        jepa(tmp_path / "run", cache, include_test=True).run()
 
 
 def test_target_receives_final_optimizer_step(cache, tmp_path):

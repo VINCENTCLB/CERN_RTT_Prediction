@@ -84,7 +84,7 @@ train_seed() {
     if [[ ! -f $job/jepa/results.json ]]; then
         train_args=(-m T_JEPA.run_JEPA --prepared-dir "$prepared" --output-dir "$job/jepa"
                     --seed "$seed" --device cuda --pretrain-epochs 3 --finetune-epochs 8 --patience 3
-                    --cache-embeddings --batch-size "$jepa_batch")
+                    --cache-embeddings --batch-size "$jepa_batch" --evaluate-test)
         if [[ -d $job/jepa ]]; then train_args+=(--resume); fi
         "${python[@]}" "${train_args[@]}"
     fi

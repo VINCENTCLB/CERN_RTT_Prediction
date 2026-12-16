@@ -12,6 +12,7 @@ import yaml
 
 from MLP.batches import LabeledBatches
 from MLP.model import MLP
+from processing.metrics import RegressionErrors
 from processing.preprocessor import FullPreprocessor
 
 
@@ -93,12 +94,10 @@ class FullMlpRun:
 
     def evaluate(self, split, writer=None, epoch=None, phase=None, max_batches=None):
         """Calculate MLP and reference errors for one data split."""
-        totals = {
-            "mlp": [0.0, 0.0],
-            "zero_change": [0.0, 0.0],
-            "training_median": [0.0, 0.0],
+        errors = {
+            name: RegressionErrors()
+            for name in ("mlp", "zero_change", "training_median")
         }
-        count = 0
         batches = self.splits[split].batches(
             self.batch_size, shuffle=max_batches is not None, seed=self.seed
         )
@@ -109,10 +108,7 @@ class FullMlpRun:
                 "training_median": np.full(len(labels), self.model.center),
             }
             for name, values in predictions.items():
-                error = values - labels
-                totals[name][0] += float(np.abs(error).sum())
-                totals[name][1] += float(np.square(error).sum())
-            count += len(labels)
+                errors[name].add(values, labels)
             if writer is not None:
                 absolute = np.abs(predictions["mlp"] - labels)
                 writer.writerow(
@@ -127,10 +123,7 @@ class FullMlpRun:
                 )
             if max_batches is not None and batch >= max_batches:
                 break
-        results = {}
-        for name, (absolute, squared) in totals.items():
-            results[name] = {"mae": absolute / count, "rmse": (squared / count) ** 0.5}
-        return results
+        return {name: metric.compute(split) for name, metric in errors.items()}
 
     def checkpoint(self, path, epoch, best_mae, history=None):
         """Save the model and optimizer so training can continue later."""

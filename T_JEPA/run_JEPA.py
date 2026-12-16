@@ -23,6 +23,7 @@ from architecture.model import (
     ftransformer_tiny,
     netflow_predictor,
 )
+from processing.metrics import RegressionErrors
 from processing.prepare import FullDataPreparation
 from processing.prepare_sample import prepare_sample
 from processing.preprocessor import FullPreprocessor, parse_flow_starts
@@ -238,9 +239,15 @@ class JepaPipelineRunner:
         return prep_dir
 
     def _open_loaders(self, prep_dir: Path) -> None:
+        self.close()
+        for split in ("train", "validation"):
+            self._open_split(prep_dir, split)
+
+    def _open_split(self, prep_dir: Path, split: str) -> None:
         assert self.preprocessor is not None
-        num_features = len(self.preprocessor.numeric_columns)
-        category_sizes = self.preprocessor.category_sizes()
+        if not (prep_dir / f"{split}_features.parquet").exists():
+            return
+        has_targets = (prep_dir / f"{split}_targets.parquet").exists()
         meta_path = prep_dir / "preparation.json"
         expected_counts = (
             json.loads(meta_path.read_text(encoding="utf-8")).get("counts", {})
@@ -248,26 +255,20 @@ class JepaPipelineRunner:
             else {}
         )
 
-        self.close()
-        splits = ("train", "validation")
-        if self.config.include_test:
-            splits += ("test",)
-        for split in splits:
-            feat_file = prep_dir / f"{split}_features.parquet"
-            tgt_file = prep_dir / f"{split}_targets.parquet"
-            if not feat_file.exists():
-                continue
-            has_targets = tgt_file.exists()
-            loader = LabeledBatches(
-                prep_dir, split, num_features, category_sizes, include_targets=has_targets
-            )
-            if split in expected_counts and loader.count != expected_counts[split]:
-                loader.close()
-                raise ValueError(f"Prepared {split} count does not match metadata")
-            if loader.count == 0 and (split == "validation" or has_targets):
-                loader.close()
-                raise ValueError(f"{split.capitalize()} split must contain at least one row.")
-            self.loaders[split] = loader
+        loader = LabeledBatches(
+            directory=prep_dir,
+            split=split,
+            num_features=len(self.preprocessor.numeric_columns),
+            category_sizes=self.preprocessor.category_sizes(),
+            include_targets=has_targets,
+        )
+        if split in expected_counts and loader.count != expected_counts[split]:
+            loader.close()
+            raise ValueError(f"Prepared {split} count does not match metadata")
+        if loader.count == 0 and (split == "validation" or has_targets):
+            loader.close()
+            raise ValueError(f"{split.capitalize()} split must contain at least one row.")
+        self.loaders[split] = loader
 
     def close(self) -> None:
         """Close all open Parquet batch readers."""
@@ -541,12 +542,10 @@ class JepaPipelineRunner:
         if loader is None or not loader.include_targets:
             raise ValueError(f"Split '{split}' is unavailable or lacks targets for evaluation")
 
-        totals = {
-            "jepa": [0.0, 0.0],
-            "zero_change": [0.0, 0.0],
-            "training_median": [0.0, 0.0],
+        errors = {
+            name: RegressionErrors()
+            for name in ("jepa", "zero_change", "training_median")
         }
-        count = 0
         center = getattr(self.preprocessor, "target_center", 0.0)
 
         self.model.eval()
@@ -573,11 +572,8 @@ class JepaPipelineRunner:
                 "training_median": np.full_like(raw_labels, center),
             }
             for name, pred_vals in preds_by_model.items():
-                err = pred_vals - raw_labels
-                totals[name][0] += float(np.abs(err).sum())
-                totals[name][1] += float(np.square(err).sum())
+                errors[name].add(pred_vals, raw_labels)
 
-            count += len(raw_labels)
             if writer is not None:
                 abs_err = np.abs(jepa_preds - raw_labels)
                 writer.writerow([
@@ -591,12 +587,7 @@ class JepaPipelineRunner:
             if max_batches is not None and batch_idx >= max_batches:
                 break
 
-        if count == 0:
-            raise ValueError(f"Cannot score {split} without labeled rows.")
-        return {
-            name: {"mae": abs_sum / count, "rmse": (sq_sum / count) ** 0.5}
-            for name, (abs_sum, sq_sum) in totals.items()
-        }
+        return {name: metric.compute(split) for name, metric in errors.items()}
 
     def _checkpoint_config(self) -> dict:
         return {
@@ -631,8 +622,8 @@ class JepaPipelineRunner:
         state = self._restore_checkpoint(path)
         return int(state["epoch"]), float(state["best_mae"])
 
-    def finetune_and_evaluate(self, log_dir: Path, resume: bool = False) -> dict:
-        """Phase 2 & 3: Supervised delta_rtt training, validation selection, and test evaluation."""
+    def finetune(self, log_dir: Path, resume: bool = False) -> tuple[int, str]:
+        """Fit the RTT head and select its checkpoint by validation MAE."""
         assert self.model is not None
         cfg = self.config
         if cfg.patience < 0:
@@ -641,7 +632,6 @@ class JepaPipelineRunner:
         last_path = log_dir / "last.pt"
         best_path = log_dir / "best.pt"
         history_path = log_dir / "history.json"
-        results_path = log_dir / "results.json"
 
         epoch_done = 0
         best_mae = float("inf")
@@ -823,22 +813,32 @@ class JepaPipelineRunner:
             )
 
         print(f"Best checkpoint saved at epoch {best_epoch} with MAE={best_mae:.4f}")
-        best_epoch, _ = self.load_checkpoint(best_path)
+        stopped_epoch = history[-1]["epoch"] if history else epoch_done
+        stop_reason = "early_stopping" if stopped_early else "max_epochs"
+        return stopped_epoch, stop_reason
+
+    def evaluate_best_checkpoint(
+        self, prep_dir: Path, stopped_epoch: int, stop_reason: str
+    ) -> dict:
+        best_epoch, _ = self.load_checkpoint(self.output_dir / "best.pt")
+        if self.config.include_test:
+            self._open_split(prep_dir, "test")
 
         results: dict = {
             "rows": {split: reader.count for split, reader in self.loaders.items()},
             "validation_pair_id": self.loaders["validation"].pair_id,
             "preprocessor_hash": self.preprocessor_hash,
             "best_epoch": best_epoch,
-            "stopped_epoch": history[-1]["epoch"] if history else epoch_done,
-            "stop_reason": "early_stopping" if stopped_early else "max_epochs",
+            "stopped_epoch": stopped_epoch,
+            "stop_reason": stop_reason,
             "config": self._checkpoint_config(),
             "validation": self.evaluate_split("validation"),
         }
-        if "test" in self.loaders and self.loaders["test"].include_targets:
+        if self.config.include_test:
             results["test"] = self.evaluate_split("test")
             results["test_pair_id"] = self.loaders["test"].pair_id
 
+        results_path = self.output_dir / "results.json"
         pending_results = results_path.with_suffix(".tmp")
         pending_results.write_text(json.dumps(results, indent=2), encoding="utf-8")
         pending_results.replace(results_path)
@@ -879,7 +879,8 @@ class JepaPipelineRunner:
                 )
                 if self.plotter is not None:
                     self.plotter.plot_pretraining(pretrain_history)
-            return self.finetune_and_evaluate(self.output_dir, resume=continuing)
+            stopped_epoch, stop_reason = self.finetune(self.output_dir, resume=continuing)
+            return self.evaluate_best_checkpoint(prep_dir, stopped_epoch, stop_reason)
         finally:
             self.close()
 
@@ -1001,6 +1002,12 @@ def parse_args() -> JepaExperimentConfig:
         action="store_true",
         default=not JepaExperimentConfig.use_target_encoder,
     )
+    parser.add_argument(
+        "--evaluate-test",
+        action="store_true",
+        default=JepaExperimentConfig.include_test,
+        help="Score the held-out test split using the validation-selected checkpoint",
+    )
     parser.add_argument("--resume", action="store_true")
 
     args = parser.parse_args()
@@ -1038,6 +1045,7 @@ def parse_args() -> JepaExperimentConfig:
         freeze_encoder=not args.unfreeze_encoder,
         cache_embeddings=args.cache_embeddings,
         use_target_encoder=not args.use_context_encoder,
+        include_test=args.evaluate_test,
     )
     cfg._resume = args.resume  # type: ignore[attr-defined]
     return cfg

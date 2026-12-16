@@ -18,7 +18,7 @@ The Firefly student flow dataset contains **67,244,519 reconstructed network flo
 * **Phase split usage**
   * Phase 1 (Pretraining): Uses training features and can monitor latent loss on validation features. The pretraining loop uses feature columns only.
   * Phase 2 (Downstream $\Delta\text{RTT}$ Probing / Fine-Tuning): Trains on `train` with `delta_rtt` targets and uses `validation` for tuning, overfitting checks, checkpoint selection, and early stopping.
-  * Phase 3 (Final Evaluation): Evaluates the validation-selected checkpoint once on held-out `test` alongside `validation` and naive baselines.
+  * Phase 3 (Final Evaluation): Loads the validation-selected checkpoint and reports validation scores and baselines. With `--evaluate-test`, it then scores the held-out split.
 
 ---
 
@@ -84,9 +84,11 @@ still be used for scoring. Continuing training from them requires a new run.
 ## 5. Commands to Run the Full Pipeline
 
 Run these commands from the repository root for an example T-JEPA run. Prepare
-the cache once for each preprocessing setup. The runner scores the test split
-if the cache contains test labels. For model selection, use the
-[validation-only sweep](t-jepa-learning-rate-sweep.md).
+the cache once for each preprocessing setup. The standalone runner leaves the
+prepared test files unopened by default. Use the [validation-only sweep](t-jepa-learning-rate-sweep.md)
+to compare settings. Add `--evaluate-test` to a final run to open and score the
+held-out split after selecting the best checkpoint on validation. The MeluXina
+launcher passes this flag for the final comparison.
 
 The standalone command defaults to batches of 1,024, two pretraining epochs,
 and up to two probe epochs. The example below overrides those settings. The
