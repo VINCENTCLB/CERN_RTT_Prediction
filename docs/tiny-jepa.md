@@ -5,12 +5,12 @@ This is an exploratory, bounded implementation of the proposed pipeline. It read
 ## Setup
 
 Use Python 3.12 and run the commands from the repository root. 
-The versions in `requirements-kora.txt` were used for the sample run. The input directory must contain the released `flows.parquet` and `splits.json` files; do not upload the dataset to the repository.
+The versions in `requirements.txt` were used for the sample run. The input directory must contain the released `flows.parquet` and `splits.json` files; do not upload the dataset to the repository.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-kora.txt
+python -m pip install -r requirements.txt
 ```
 
 Choose a new output directory outside the source dataset. Paths in these examples are placeholders:
