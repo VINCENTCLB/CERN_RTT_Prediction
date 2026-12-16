@@ -16,7 +16,7 @@ The Firefly student flow dataset contains **67,244,519 reconstructed network flo
   * Allowed inputs: start-event metadata (`meta.src_ip`, `meta.dst_ip`, `meta.src_port`, `meta.dst_port`, `meta.protocol`, `meta.ip_version`, `meta.application`, `meta.experiment_name`, `meta.activity_id`, `meta.syslog.hostname`) and UTC time features from `flow_start` (`hour_utc`, `day_of_week_utc`), plus `start_rtt` once available. The current prepared feature set omits CRIC names and ASNs.
   * Forbidden inputs: `end_rtt`, `delta_rtt`, `flow_end`, derived flow duration, `endpoints_match`, `endpoints_reversed`, `start_fields_match`, and `flow_id` (identifier only).
 * **Phase split usage**
-  * Phase 1 (Pretraining): Uses `train` (and optionally a validation slice for monitoring latent loss and collapse metrics) without requiring `delta_rtt` labels; never touches `test`.
+  * Phase 1 (Pretraining): Uses training features and can monitor latent loss on validation features. The pretraining loop uses feature columns only.
   * Phase 2 (Downstream $\Delta\text{RTT}$ Probing / Fine-Tuning): Trains on `train` with `delta_rtt` targets and uses `validation` for tuning, overfitting checks, checkpoint selection, and early stopping.
   * Phase 3 (Final Evaluation): Evaluates the validation-selected checkpoint once on held-out `test` alongside `validation` and naive baselines.
 
@@ -83,13 +83,21 @@ still be used for scoring. Continuing training from them requires a new run.
 
 ## 5. Commands to Run the Full Pipeline
 
-Run all commands from the repository root
-Step 1 needs to be done only once by preprocess settings, since the data need to be preprocessed one time, after that its stored in the path/to/prepared/full
+Run these commands from the repository root for an example T-JEPA run. Prepare
+the cache once for each preprocessing setup. The runner scores the test split
+if the cache contains test labels. For model selection, use the
+[validation-only sweep](t-jepa-learning-rate-sweep.md).
+
+The standalone command defaults to batches of 1,024, two pretraining epochs,
+and up to two probe epochs. The example below overrides those settings. The
+reported four-seed run used batches of 1,024, three pretraining epochs, and up
+to eight probe epochs. Use the [MeluXina launcher](../README.md#meluxina) for
+the final settings.
 
 ```bash
 # Step 1: Prepare full train, validation, and test Parquet files + preprocessor.json + preparation.json
-python -m MLP.prepare --dataset-dir path\to\student_dataset --output-dir path\to\prepared_full
+python -m MLP.prepare --dataset-dir student_dataset --output-dir data/prepared_full
 
 # Step 2: Run full JEPA workflow (Phase 1 pretraining -> Phase 2 fine-tuning/val -> Phase 3 test eval + plots)
-python -m T_JEPA.run_JEPA --prepared-dir path\to/prepared_full --output-dir runs/jepa_full_run --full-prep --batch-size 4096 --seed 42 --patience 3 --encoder-depth 2 --predictor-embed-dim 48 --predictor-depth 2 --predictor-num-heads 4 --head-hidden-dim 128 --pretrain-epochs 5 --pretrain-lr 1e-3 --pretrain-weight-decay 0.0 --context-ratio 0.6 --target-ratio 0.4 --ema-tau 0.996 --ema-tau-end 0.999 --loss-type smooth_l1 --huber-beta 1.0 --finetune-epochs 8 --head-lr 1e-3 --encoder-lr 1e-4 --finetune-weight-decay 0.0
+python -m T_JEPA.run_JEPA --prepared-dir data/prepared_full --output-dir runs/jepa_full_run --full-prep --batch-size 4096 --seed 42 --patience 3 --encoder-depth 2 --predictor-embed-dim 48 --predictor-depth 2 --predictor-num-heads 4 --head-hidden-dim 128 --pretrain-epochs 5 --pretrain-lr 1e-3 --pretrain-weight-decay 0.0 --context-ratio 0.6 --target-ratio 0.4 --ema-tau 0.996 --ema-tau-end 0.999 --loss-type smooth_l1 --huber-beta 1.0 --finetune-epochs 8 --head-lr 1e-3 --encoder-lr 1e-4 --finetune-weight-decay 0.0
 ```

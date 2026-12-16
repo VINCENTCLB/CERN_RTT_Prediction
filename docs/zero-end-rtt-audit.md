@@ -4,12 +4,11 @@ This audit counts flows with `end_rtt = 0` by split, site and application. The d
 
 ## Run
 
-Use Python 3.11+ and DuckDB 2.0.0. From the repository root:
+Use Python 3.12 and the project's locked environment. Run from the repository root.
 
 ```bash
-python -m pip install duckdb==2.0.0
-python processing/zero_rtt_audit.py --dataset-dir student_dataset --output-dir data/zero_rtt_audit
-python -m unittest discover -s tests -p 'test_zero_rtt_audit.py'
+uv run --locked python -m processing.zero_rtt_audit --dataset-dir student_dataset --output-dir data/zero_rtt_audit
+uv run --locked python -m pytest -q tests/test_zero_rtt_audit.py
 ```
 
 The input directory must contain `flows.parquet`, `manifest.json` and `splits.json`. The output directory must be outside the input directory. The repository ignores `data/` and Parquet files.

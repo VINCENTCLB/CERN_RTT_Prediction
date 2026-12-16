@@ -7,6 +7,14 @@ data/
 /submit_meluxina_job.sh
 /slurm-*.out
 
+# LaTeX build intermediates.
+/report/*.aux
+/report/*.fdb_latexmk
+/report/*.fls
+/report/*.log
+/report/*.out
+/report/*.synctex.gz
+
 __pycache__/
 *.py[cod]
 .venv/

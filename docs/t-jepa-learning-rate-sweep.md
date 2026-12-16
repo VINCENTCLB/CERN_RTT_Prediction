@@ -24,7 +24,7 @@ this grid. Use `--batch-size`, `--pretrain-epochs` and `--finetune-epochs` to
 adjust the budget. The default device is CUDA when available and CPU otherwise.
 
 For a one-run GPU check before scheduling the grid, use a small prepared
-cache. The optional plots require Matplotlib on this branch.
+cache. Add `--plots` to save figures with the installed Matplotlib package.
 
 ```bash
 uv run --locked python -m T_JEPA.sweep --prepared-dir data/prepared-small --output-dir data/gpu-check --device cuda --seeds 42 --pretrain-lrs 0.001 --pretrain-epochs 1 --finetune-epochs 1 --plots

@@ -35,7 +35,7 @@ CERN_RTT_Prediction/
 │   ├── archive-2026-12-13/           # Earlier T-JEPA sweeps
 │   ├── pilot-2026-12-14/             # Three-model validation pilot
 │   └── full-test/                    # Held-out test notes
-├── report/                         # Compiled report and LaTeX build files
+├── report/                         # Compiled report
 ├── student_dataset/                # Local course release (ignored by Git)
 ├── data/                           # Local caches, checkpoints, and run output (ignored by Git)
 ├── submit_meluxina.sh              # Slurm launcher for smoke, benchmark, and full runs
@@ -60,10 +60,9 @@ uv sync --locked
 uv run --locked python -m pytest -q tests
 ```
 
-Pytest collects both pytest functions and `unittest` test cases. The full suite
-uses the course dataset for the split-boundary test in `tests/test_processing.py`.
-`tests/test_full_jepa.py` also uses the course data when run as a standalone script.
-Use the CPU smoke check below for a quick test with synthetic data.
+Pytest collects both pytest functions and `unittest` test cases. The test suite
+uses synthetic data. The standalone `tests/test_full_jepa.py` script uses the
+course dataset.
 
 ### CPU smoke check
 
@@ -84,7 +83,7 @@ For email notifications, add `--mail-user=YOUR_EMAIL --mail-type=BEGIN,END,FAIL`
 before the script path. Keep personal settings out of the shared script.
 
 ```bash
-# End-to-end check on a small sample
+# End-to-end check on a small sample with one GPU
 sbatch -A ACCOUNT -q test -t 00:30:00 -n 1 -c 4 --mem=16G submit_meluxina.sh --smoke
 # One GPU, one million training rows and 100,000 validation rows
 sbatch -A ACCOUNT -t 02:00:00 -n 1 --mem=96G submit_meluxina.sh --benchmark
@@ -105,8 +104,12 @@ For the full run, follow `slurm-JOBID.out` and
 `data/meluxina-JOBID/seed-*/training-JOBID.log`. Progress includes rows per
 second and estimated minutes remaining in the current pass. The job keeps
 frozen train and validation embeddings in host RAM, about 8 GB per AE worker
-or 23 GB per T-JEPA worker at full scale. Each seed has its own cache. Test
-flows are scored separately. Results are in `per_seed.csv` and `report.csv`.
+or 23 GB per T-JEPA worker at full scale. All seeds share the prepared Parquet
+cache. Each worker computes its own frozen embeddings.
+
+The output directory contains `run.json` with the Git revision, settings
+hashes, seeds, and split metadata. `per_seed.csv` and `report.csv` record
+validation and test scores. Keep these files together to trace the results.
 
 The current schema has 15 features. Use a fresh output directory after
 changing preprocessing or batch sizes.

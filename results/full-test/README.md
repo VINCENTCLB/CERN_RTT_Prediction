@@ -1,12 +1,21 @@
 # Held-out test results
 
-The [report draft at 2c93044](https://github.com/VINCENTCLB/CERN_RTT_Prediction/blob/2c930448462133ae1c01491f189c7c6e64814e7f/report/main.tex#L131-L152) gives the following status for **10,086,493 eligible test flows**. The draft is the source for this status. This folder contains no new full-test runs.
+MeluXina job 5578378 scored **10,086,493 eligible test flows** per run. The table
+gives the mean and sample standard deviation across seeds 42–45. Values come
+from the aggregate results printed in the [job log](../../slurm-5578378.out#L86-L91).
 
-| Model | Status in the draft |
-| --- | --- |
-| Zero change, training median and supervised MLP | Scores are in the [predictive performance table](https://github.com/VINCENTCLB/CERN_RTT_Prediction/blob/2c930448462133ae1c01491f189c7c6e64814e7f/report/main.tex#L136-L152) |
-| Masked autoencoder | Awaiting full-test metrics |
-| T-JEPA | Awaiting full-test metrics |
+| Model | Test MAE (ms) | Test RMSE (ms) |
+| --- | ---: | ---: |
+| Supervised MLP | 4.0124 ± 0.0430 | 228.5201 ± 0.0292 |
+| Masked autoencoder | 4.1611 ± 0.0879 | 228.6233 ± 0.0987 |
+| T-JEPA | 4.3128 ± 0.2016 | 228.8631 ± 0.3636 |
+| Training median | 5.2363 ± 0.0000 | 228.5092 ± 0.0000 |
+| Zero change | 6.4416 ± 0.0000 | 228.5772 ± 0.0000 |
+
+For a new full run, use the [MeluXina command](../../README.md#meluxina). Keep
+`run.json`, `per_seed.csv`, and `report.csv` to trace the settings and scores.
+The tracked log provides aggregate scores for job 5578378. Its per-seed CSV
+and run manifest remain in the cluster output directory if retained there.
 
 ## Adding a completed run
 
