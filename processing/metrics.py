@@ -12,7 +12,11 @@ class RegressionErrors:
         self.squared = 0.0
 
     def add(self, predictions, targets):
-        errors = np.asarray(predictions, dtype=np.float64) - targets
+        predictions = np.asarray(predictions, dtype=np.float64)
+        targets = np.asarray(targets, dtype=np.float64)
+        if predictions.ndim != 1 or predictions.shape != targets.shape:
+            raise ValueError("Predictions and targets must be matching one-dimensional arrays.")
+        errors = predictions - targets
         self.absolute += float(np.abs(errors).sum())
         self.squared += float(np.square(errors).sum())
         self.rows += errors.size

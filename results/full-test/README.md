@@ -14,8 +14,8 @@ from the aggregate results printed in the [job log](../../slurm-5578378.out#L86-
 
 For a new full run, use the [MeluXina command](../../README.md#meluxina). Keep
 `run.json`, `per_seed.csv`, and `report.csv` to trace the settings and scores.
-The tracked log provides aggregate scores for job 5578378. Its per-seed CSV
-and run manifest remain in the cluster output directory if retained there.
+The tracked log provides aggregate scores for job 5578378. Recover its original
+manifest and per-seed CSV from the cluster output directory if they were retained.
 
 ## Adding a completed run
 

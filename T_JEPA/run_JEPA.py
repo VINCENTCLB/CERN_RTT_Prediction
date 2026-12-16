@@ -23,9 +23,11 @@ from architecture.model import (
     ftransformer_tiny,
     netflow_predictor,
 )
+from processing.batches import LabeledBatches
 from processing.metrics import RegressionErrors
 from processing.prepare import FullDataPreparation
 from processing.prepare_sample import prepare_sample
+from processing.prepared_files import new_pair_metadata
 from processing.preprocessor import FullPreprocessor, parse_flow_starts
 from processing.training import (
     FrozenBatches,
@@ -33,7 +35,6 @@ from processing.training import (
     restore_pretraining,
     save_pretraining,
 )
-from T_JEPA.batch_JEPA import LabeledBatches, new_pair_metadata
 from T_JEPA.config import JepaExperimentConfig, MaskSamplerFn
 from T_JEPA.JEPA import JEPA
 from T_JEPA.plotting import JepaPlotter

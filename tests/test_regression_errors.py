@@ -22,6 +22,17 @@ def test_errors_reject_empty_evaluation():
         RegressionErrors().compute("test")
 
 
+@pytest.mark.parametrize(
+    ("predictions", "targets"),
+    [([[1.0], [3.0]], [1.0, 3.0]), ([1.0], [1.0, 3.0])],
+)
+def test_errors_reject_shapes_that_would_broadcast(predictions, targets):
+    errors = RegressionErrors()
+    with pytest.raises(ValueError, match="matching one-dimensional arrays"):
+        errors.add(predictions, targets)
+    assert errors.rows == 0
+
+
 @pytest.mark.parametrize("prediction", [np.nan, np.inf])
 def test_errors_reject_nonfinite_predictions(prediction):
     errors = RegressionErrors()

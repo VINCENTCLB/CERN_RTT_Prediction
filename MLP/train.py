@@ -10,8 +10,8 @@ import numpy as np
 import torch
 import yaml
 
-from MLP.batches import LabeledBatches
 from MLP.model import MLP
+from processing.batches import LabeledBatches
 from processing.metrics import RegressionErrors
 from processing.preprocessor import FullPreprocessor
 

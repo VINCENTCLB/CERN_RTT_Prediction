@@ -24,8 +24,8 @@ def benchmark(data, output, train_rows, validation_rows, device):
         device=device,
     )
     prepared = JepaPipelineRunner(pilot).prepare_cache()
-    ae = yaml.safe_load(Path("configs/ae_pretrain.yaml").read_text())
-    head = yaml.safe_load(Path("configs/ae_probe.yaml").read_text())
+    ae = yaml.safe_load(Path("config/ae_pretrain.yaml").read_text())
+    head = yaml.safe_load(Path("config/ae_probe.yaml").read_text())
     with (output / "benchmark.csv").open("x", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(

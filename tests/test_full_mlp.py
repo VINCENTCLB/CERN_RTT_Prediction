@@ -12,12 +12,12 @@ import pyarrow.parquet as pq
 import torch
 import yaml
 
-from MLP.batches import LabeledBatches
 from MLP.prepare import FullDataPreparation
 from MLP.train import FullMlpRun, load_config
 from MLP.train import main as mlp_main
 from MLP.tune import MlpTuning
 from MLP.tune import main as tune_main
+from processing.batches import LabeledBatches
 from processing.preprocessor import FullPreprocessor
 
 

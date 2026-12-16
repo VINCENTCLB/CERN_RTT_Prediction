@@ -29,7 +29,7 @@ versions in `uv.lock`.
 
 ```powershell
 uv run --locked python -m MLP.prepare --dataset-dir student_dataset --output-dir data/full_mlp_16_24
-uv run --locked python -m MLP.train --config configs/mlp.yaml --seed 42 --device cpu --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop
+uv run --locked python -m MLP.train --config config/mlp.yaml --seed 42 --device cpu --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop
 ```
 
 Preparation writes the source data, preprocessing state, and matched feature
@@ -38,7 +38,7 @@ Prepare the data again if its files were made before pair IDs were added. The
 reader requires matching pair IDs in each feature and target file.
 
 Set the model size, learning rate, loss, batch size, number of epochs, and
-patience in `configs/mlp.yaml`. The supplied config uses MAE loss, a batch
+patience in `config/mlp.yaml`. The supplied config uses MAE loss, a batch
 size of 4096, and Adam with a learning rate of 0.001. It uses no dropout or
 weight decay. Set `patience: 0` to turn off early stopping.
 
@@ -59,7 +59,7 @@ Use one seed for all trials. The search file lists the candidate settings
 and the total number of completed trials. For a full-data study, run:
 
 ```powershell
-uv run --locked python -m MLP.tune --config configs/mlp.yaml --search-config configs/mlp_search.yaml --seed 42 --device cuda --data-dir data/full_mlp_16_24 --output-dir data/MLP-tuning-full
+uv run --locked python -m MLP.tune --config config/mlp.yaml --search-config config/mlp_search.yaml --seed 42 --device cuda --data-dir data/full_mlp_16_24 --output-dir data/MLP-tuning-full
 ```
 
 The tuning script runs one trial at a time and selects the lowest validation
@@ -79,7 +79,7 @@ If training stops before it writes `results.json`, use the same config and
 seed to resume it:
 
 ```powershell
-uv run --locked python -m MLP.train --config configs/mlp.yaml --seed 42 --device cpu --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --resume
+uv run --locked python -m MLP.train --config config/mlp.yaml --seed 42 --device cpu --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --resume
 ```
 
 The program restores the model, optimizer, epoch history, and PyTorch random
@@ -97,7 +97,7 @@ Wait until training writes `results.json`. Then put the prepared test files in
 the data directory and run:
 
 ```powershell
-uv run --locked python -m MLP.train --config configs/mlp.yaml --seed 42 --device cpu --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --evaluate-test
+uv run --locked python -m MLP.train --config config/mlp.yaml --seed 42 --device cpu --data-dir data/full_mlp_16_24 --output-dir data/MLP-16-24-mae-early-stop --evaluate-test
 ```
 
 The program loads `best.pt` before it opens the test files. It writes the
@@ -120,8 +120,8 @@ Use the preprocessor saved by the full preparation command above.
 
 ```sh
 uv run --locked python -m MLP.prepare_sample --dataset-dir student_dataset --output-dir data/MLP-sample
-uv run --locked python -m MLP.experiments.prefix_ablation --sample-dir data/MLP-sample --preprocessor-dir data/full_mlp_16_24 --output-dir data/MLP-sample/new_prefix_ablation
-uv run --locked python -m MLP.experiments.regularization --sample-dir data/MLP-sample --preprocessor-dir data/full_mlp_16_24 --output-dir data/MLP-sample/new_regularization
+uv run --locked python -m experiments.mlp.prefix_ablation --sample-dir data/MLP-sample --preprocessor-dir data/full_mlp_16_24 --output-dir data/MLP-sample/new_prefix_ablation
+uv run --locked python -m experiments.mlp.regularization --sample-dir data/MLP-sample --preprocessor-dir data/full_mlp_16_24 --output-dir data/MLP-sample/new_regularization
 ```
 
 ## Why we selected these prefixes (FROM OLD PREPROCESSING)

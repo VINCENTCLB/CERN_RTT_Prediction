@@ -55,7 +55,7 @@ if __name__ == "__main__":
     parser.add_argument("reference", type=Path)
     parser.add_argument("--seeds", choices=["pilot", "final"], required=True)
     parser.add_argument(
-        "--comparison", type=Path, default=Path("configs/ae_comparison.yaml")
+        "--comparison", type=Path, default=Path("config/ae_comparison.yaml")
     )
     args = parser.parse_args()
     seeds = yaml.safe_load(args.comparison.read_text())[args.seeds]

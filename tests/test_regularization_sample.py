@@ -8,9 +8,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from MLP.experiments.regularization import TRIALS, aggregate_seeds
+from experiments.mlp.regularization import TRIALS, aggregate_seeds
 from processing.preprocessor import FullPreprocessor
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -74,7 +73,7 @@ class RegularizationSampleTests(unittest.TestCase):
             preprocessor.target_scale = 1.0
             preprocessor.save(prepared_dir / "preprocessor.json")
             output = root / "results"
-            command = [sys.executable, "-m", "MLP.experiments.regularization",
+            command = [sys.executable, "-m", "experiments.mlp.regularization",
                        "--sample-dir", str(sample_dir), "--preprocessor-dir", str(prepared_dir),
                        "--output-dir", str(output), "--epochs", "1"]
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)

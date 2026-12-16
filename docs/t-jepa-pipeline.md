@@ -88,7 +88,7 @@ the cache once for each preprocessing setup. The standalone runner leaves the
 prepared test files unopened by default. Use the [validation-only sweep](t-jepa-learning-rate-sweep.md)
 to compare settings. Add `--evaluate-test` to a final run to open and score the
 held-out split after selecting the best checkpoint on validation. The MeluXina
-launcher passes this flag for the final comparison.
+launcher enables test evaluation through `t_jepa.include_test` in [config/t-jepa.yaml](../config/t-jepa.yaml).
 
 The standalone command defaults to batches of 1,024, two pretraining epochs,
 and up to two probe epochs. The example below overrides those settings. The

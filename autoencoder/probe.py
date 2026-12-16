@@ -13,7 +13,7 @@ import yaml
 from torch import nn
 
 from autoencoder.model import MaskedAutoencoder
-from MLP.batches import LabeledBatches
+from processing.batches import LabeledBatches
 from processing.metrics import RegressionErrors
 from processing.preprocessor import FullPreprocessor
 from processing.training import FrozenBatches, progress

@@ -1,7 +1,11 @@
+"""Check that the JEPA encoder and predictor can learn from one synthetic batch."""
+
 import copy
+
 import torch
 import torch.nn.functional as F
-from model import FlowVisionTransformer, NetFlowTPredictor
+
+from architecture.model import FlowVisionTransformer, NetFlowTPredictor
 
 
 @torch.no_grad()
@@ -115,5 +119,9 @@ def run_jepa_smoke_test(device: str = "cpu"):
     print("Smoke test passed!")
 
 
-if __name__ == "__main__":
+def test_jepa_architecture_smoke():
     run_jepa_smoke_test("cpu")
+
+
+if __name__ == "__main__":
+    test_jepa_architecture_smoke()

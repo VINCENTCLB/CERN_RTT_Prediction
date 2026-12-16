@@ -7,16 +7,21 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import torch
+from test_full_mlp import flow
 
 from autoencoder import pretrain, probe
 from autoencoder.compare import compare
-from MLP.experiments.sample import load_split
+from experiments.mlp.sample import load_split
+from experiments.tiny_jepa import prepare as tiny_prepare
+from experiments.tiny_jepa import run as tiny_run
 from MLP.prepare import FullDataPreparation
 from processing.preprocessor import FullPreprocessor
 from T_JEPA.JEPA import JEPA
-from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner, default_disjoint_mask_sampler
-from test_full_mlp import flow
-from experiments.tiny_jepa import prepare as tiny_prepare, run as tiny_run
+from T_JEPA.run_JEPA import (
+    JepaExperimentConfig,
+    JepaPipelineRunner,
+    default_disjoint_mask_sampler,
+)
 
 
 @pytest.fixture

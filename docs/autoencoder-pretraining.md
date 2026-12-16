@@ -15,7 +15,7 @@ The data reader loads only the feature files and checks their stored split names
 selects flows with usable labels, which affects the population studied.
 
 ~~~sh
-uv run --locked python -m autoencoder.pretrain --config configs/ae_pretrain.yaml --data-dir data/full_mlp_16_24 --output-dir data/ae-pretrain-42 --seed 42
+uv run --locked python -m autoencoder.pretrain --config config/ae_pretrain.yaml --data-dir data/full_mlp_16_24 --output-dir data/ae-pretrain-42 --seed 42
 ~~~
 
 Each flow has 7 categorical tokens followed by 8 numerical tokens. At the default

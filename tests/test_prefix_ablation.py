@@ -7,10 +7,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from MLP.experiments.prefix_ablation import PREFIX_PAIRS
-from MLP.experiments.sample import encode_prefixes
+from experiments.mlp.prefix_ablation import PREFIX_PAIRS
+from experiments.mlp.sample import encode_prefixes
 from processing.preprocessor import FullPreprocessor
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,7 +63,7 @@ class PrefixAblationTests(unittest.TestCase):
             preprocessor.save(prepared_dir / "preprocessor.json")
             output = root / "results"
             result = subprocess.run([
-                sys.executable, "-m", "MLP.experiments.prefix_ablation",
+                sys.executable, "-m", "experiments.mlp.prefix_ablation",
                 "--sample-dir", str(sample_dir), "--preprocessor-dir", str(prepared_dir),
                 "--output-dir", str(output), "--epochs", "1",
             ], cwd=ROOT, capture_output=True, text=True)
