@@ -3,7 +3,7 @@ import unittest
 import torch
 
 
-from tiny_jepa import model as module
+from experiments.tiny_jepa import model as module
 
 
 class TinyJEPATests(unittest.TestCase):

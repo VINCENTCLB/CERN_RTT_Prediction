@@ -11,8 +11,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from processing.prepared_files import new_pair_metadata
-from tiny_jepa.streaming_flows import iter_batches, iter_labeled_candidates
-from tiny_jepa.preprocessor import CATEGORICAL_FEATURES, NUMERIC_FEATURES, FlowPreprocessor
+from experiments.tiny_jepa.streaming_flows import iter_batches, iter_labeled_candidates
+from experiments.tiny_jepa.preprocessor import CATEGORICAL_FEATURES, NUMERIC_FEATURES, FlowPreprocessor
 
 
 FEATURE_SCHEMA = pa.schema([

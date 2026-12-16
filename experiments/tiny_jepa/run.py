@@ -13,8 +13,8 @@ from torch import nn
 
 from processing.feature_batches import feature_batch, read_features
 from processing.prepared_files import check_labeled_pair
-from tiny_jepa.model import TinyJEPA
-from tiny_jepa.preprocessor import NUMERIC_FEATURES, FlowPreprocessor
+from experiments.tiny_jepa.model import TinyJEPA
+from experiments.tiny_jepa.preprocessor import NUMERIC_FEATURES, FlowPreprocessor
 
 FEATURE_FILES = ('train_ssl_features.parquet', 'train_features.parquet', 'validation_features.parquet')
 TARGET_FILES = ('train_targets.parquet', 'validation_targets.parquet')

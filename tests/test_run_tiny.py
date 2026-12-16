@@ -11,8 +11,8 @@ import pyarrow.parquet as pq
 
 
 from processing.prepared_files import new_pair_metadata
-from tiny_jepa.preprocessor import FlowPreprocessor
-from tiny_jepa import run as runner
+from experiments.tiny_jepa.preprocessor import FlowPreprocessor
+from experiments.tiny_jepa import run as runner
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,7 +53,7 @@ class RunTinyTests(unittest.TestCase):
             features('validation_features.parquet', rows[16:])
             targets('train_targets.parquet', 16)
             targets('validation_targets.parquet', 8)
-            cmd = [sys.executable, '-m', 'tiny_jepa.run', '--data-dir', str(data),
+            cmd = [sys.executable, '-m', 'experiments.tiny_jepa.run', '--data-dir', str(data),
                    '--output-dir', str(out), '--epochs', '1', '--head-epochs', '1',
                    '--batch-size', '8', '--save-model']
             subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=ROOT)

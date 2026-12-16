@@ -1,5 +1,56 @@
 # CERN_RTT_Prediction
 
+Predict changes in round-trip time (RTT) from network flow metadata. Compare a
+supervised MLP, a masked autoencoder, and T-JEPA on the same prepared splits.
+
+## Repository layout
+
+```text
+CERN_RTT_Prediction/
+├── processing/                     # Shared flow preparation, readers, and training helpers
+│   ├── prepare.py                   # Build full train, validation, and test caches
+│   ├── prepare_sample.py            # Select eligible flows for sampled runs
+│   ├── feature_builder.py           # Build features and apply label eligibility rules
+│   ├── preprocessor.py              # Fit preprocessing on training rows
+│   ├── feature_batches.py           # Read feature-only Parquet batches
+│   └── zero_rtt_audit.py            # Count exact-zero end RTT by split, site, and application
+├── architecture/                   # Shared transformer layers and model builders
+├── MLP/                            # Supervised baseline, training, and tuning
+│   └── experiments/                # IP-prefix and regularization studies
+├── autoencoder/                    # Masked pretraining, frozen probes, and result comparison
+├── T_JEPA/                         # Pretraining, regression, and evaluation
+│   ├── run_JEPA.py                  # Main T-JEPA command
+│   ├── config.py                    # Experiment settings and defaults
+│   ├── sweep.py                     # Pretraining learning-rate sweep
+│   └── architecture_sweep.py       # Encoder width and depth sweep
+├── experiments/
+│   └── tiny_jepa/                   # Kora prototype with its own preparation and training
+├── configs/                        # YAML settings for the MLP and autoencoder
+├── scripts/
+│   └── benchmark_training.py       # Measure training time, memory, and validation error
+├── tests/                          # Unit tests and pipeline checks
+├── notebooks/                      # Data exploration and model notebooks
+├── docs/                           # Workflow guides, audit notes, and figures
+├── results/                        # Results tables and reproduction notes
+│   ├── archive-2026-12-13/           # Earlier T-JEPA sweeps
+│   ├── pilot-2026-12-14/             # Three-model validation pilot
+│   └── full-test/                    # Held-out test notes
+├── report/                         # Compiled report and LaTeX build files
+├── student_dataset/                # Local course release (ignored by Git)
+├── data/                           # Local caches, checkpoints, and run output (ignored by Git)
+├── submit_meluxina.sh              # Slurm launcher for smoke, benchmark, and full runs
+├── slurm-5578116.out               # Recorded MeluXina job log
+├── slurm-5578378.out               # Recorded final MeluXina run
+├── pyproject.toml                  # Project and development dependencies
+├── uv.lock                         # Locked Python environment
+├── requirements-kora.txt           # Dependencies for the Kora prototype
+├── .pre-commit-config.yaml         # Ruff checks for commits
+├── .gitignore                      # Local files Git should ignore
+├── .idea/                          # IDE settings
+├── EPFL Representation Learning Projects 2026 - Group 2.pdf
+└── README.md
+```
+
 ## Set up and test locally
 
 Install Python 3.12 and uv. Run from the repository root.
@@ -9,9 +60,10 @@ uv sync --locked
 uv run --locked python -m pytest -q tests
 ```
 
-Pytest collects both pytest functions and `unittest` test cases. The tests create
-their own data. `tests/test_full_jepa.py` is a separate script that needs the
-course dataset.
+Pytest collects both pytest functions and `unittest` test cases. The full suite
+uses the course dataset for the split-boundary test in `tests/test_processing.py`.
+`tests/test_full_jepa.py` also uses the course data when run as a standalone script.
+Use the CPU smoke check below for a quick test with synthetic data.
 
 ### CPU smoke check
 
@@ -69,11 +121,11 @@ Put the course release in `student_dataset/`. Preparation uses `flows.parquet`
 and `splits.json` from that directory. Keep the dataset and generated caches
 local. Follow the workflow guides for exact commands and outputs.
 
-- `MLP/` prepares the shared data and runs the [MLP baseline](docs/full_mlp.md).
-- `T_JEPA/` runs [T-JEPA training](docs/jepa.md), [learning-rate sweeps](docs/jepa_sweep.md), and [architecture sweeps](docs/jepa_architecture.md).
-- `autoencoder/` runs [masked autoencoder pretraining](docs/ae_pretrain.md) and [frozen-encoder probes](docs/ae_probe.md).
-- `tiny_jepa/` contains the [Kora prototype](docs/kora_preprocessing_jepa.md).
-- `processing/` reads the raw flows, builds features, and checks prepared files.
+- Prepare a cache, then train or tune the supervised baseline. [MLP guide](docs/mlp-baseline.md)
+- Pretrain T-JEPA, fit the regression head, or compare settings. [Training](docs/t-jepa-pipeline.md) · [Learning-rate sweep](docs/t-jepa-learning-rate-sweep.md) · [Architecture sweep](docs/t-jepa-architecture-sweep.md)
+- Pretrain a masked autoencoder and fit a frozen-encoder probe. [Pretraining](docs/autoencoder-pretraining.md) · [Probing](docs/autoencoder-probe.md)
+- Run the sample-based Tiny JEPA experiment. [Kora prototype](docs/tiny-jepa.md)
+- Reproduce the count of flows with exact-zero end RTT. [Zero end-RTT audit](docs/zero-end-rtt-audit.md)
 
 See the [results index](results/README.md) for published comparisons. The
 [validation pilot](results/pilot-2026-12-14/README.md) records the revision,

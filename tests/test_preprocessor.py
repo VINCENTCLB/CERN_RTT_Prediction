@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tiny_jepa import preprocessor as module
+from experiments.tiny_jepa import preprocessor as module
 
 
 def row(start_rtt, app, flow_start='2026-10-10T10:00:00+00:00', **extra):

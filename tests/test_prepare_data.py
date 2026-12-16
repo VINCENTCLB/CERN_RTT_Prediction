@@ -40,7 +40,7 @@ class PrepareDataTests(unittest.TestCase):
             (dataset / 'splits.json').write_text(json.dumps({
                 'train_end_inclusive':'2026-01-02T00:00:00+00:00',
                 'validation_end_inclusive':'2026-01-04T00:00:00+00:00'}))
-            cmd = [sys.executable, '-m', 'tiny_jepa.prepare', '--dataset-dir', str(dataset), '--output-dir', str(result),
+            cmd = [sys.executable, '-m', 'experiments.tiny_jepa.prepare', '--dataset-dir', str(dataset), '--output-dir', str(result),
                    '--fit-rows', '10', '--train-rows', '10', '--validation-rows', '10',
                    '--batch-size', '2', '--hash-threshold', '1000']
             subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=ROOT)
@@ -66,7 +66,7 @@ class PrepareDataTests(unittest.TestCase):
             self.assertIn('already exist', result2.stderr)
 
     def test_candidate_limit_is_applied_before_label_filters(self):
-        from tiny_jepa.streaming_flows import iter_labeled_candidates
+        from experiments.tiny_jepa.streaming_flows import iter_labeled_candidates
         with tempfile.TemporaryDirectory() as tmp:
             dataset = Path(tmp)
             con = duckdb.connect()

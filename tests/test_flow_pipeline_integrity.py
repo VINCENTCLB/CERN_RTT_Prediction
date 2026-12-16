@@ -16,7 +16,7 @@ from processing.preprocessor import FullPreprocessor
 from T_JEPA.JEPA import JEPA
 from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner, default_disjoint_mask_sampler
 from test_full_mlp import flow
-from tiny_jepa import prepare as tiny_prepare, run as tiny_run
+from experiments.tiny_jepa import prepare as tiny_prepare, run as tiny_run
 
 
 @pytest.fixture
@@ -403,14 +403,14 @@ def test_legacy_tiny_jepa_rejects_mixed_targets(raw, tmp_path, monkeypatch):
         if name == second:
             change_held_out_rows(raw)
         monkeypatch.setattr(sys, "argv", [
-            "tiny_jepa.prepare", "--dataset-dir", str(raw), "--output-dir", str(name),
+            "experiments.tiny_jepa.prepare", "--dataset-dir", str(raw), "--output-dir", str(name),
             "--fit-rows", "8", "--train-rows", "8", "--validation-rows", "3",
             "--batch-size", "8", "--hash-threshold", "1000",
         ])
         tiny_prepare.main()
     shutil.copyfile(second / "validation_targets.parquet", first / "validation_targets.parquet")
     monkeypatch.setattr(sys, "argv", [
-        "tiny_jepa.run", "--data-dir", str(first), "--output-dir", str(tmp_path / "tiny-run"),
+        "experiments.tiny_jepa.run", "--data-dir", str(first), "--output-dir", str(tmp_path / "tiny-run"),
         "--epochs", "1", "--head-epochs", "1", "--batch-size", "8",
     ])
     with pytest.raises(ValueError):

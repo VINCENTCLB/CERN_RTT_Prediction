@@ -1,6 +1,6 @@
 # Predicting delta RTT with a frozen encoder
 
-Start with the [pretraining setup](ae_pretrain.md). For each train or validation
+Start with the [pretraining setup](autoencoder-pretraining.md). For each train or validation
 split, provide matching `*_features.parquet` and `*_targets.parquet` files plus
 the same training-fitted `preprocessor.json`. The model mean-pools the unmasked
 encoder outputs and fits a regression head to the scaled delta RTT with L1 loss.

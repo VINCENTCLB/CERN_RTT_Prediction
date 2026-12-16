@@ -7,7 +7,7 @@ import duckdb
 import numpy as np
 
 
-from tiny_jepa import streaming_flows as flow_data
+from experiments.tiny_jepa import streaming_flows as flow_data
 
 
 class FlowDataTests(unittest.TestCase):
