@@ -1,0 +1,66 @@
+\begin{tikzpicture}[
+    box/.style={
+        draw=black!65,
+        fill=gray!5,
+        rounded corners=3pt,
+        minimum width=6.2cm,
+        minimum height=0.78cm,
+        align=center,
+        font=\small
+    },
+    lossbox/.style={
+        draw=black!65,
+        fill=gray!5,
+        rounded corners=3pt,
+        text width=2.9cm,
+        minimum height=1.05cm,
+        align=center,
+        font=\footnotesize
+    },
+    flow/.style={-{Latex[length=2mm]}, line width=0.8pt},
+    line/.style={line width=0.8pt}
+]
+    \draw[gray!55, rounded corners=5pt]
+        (-3.7,-7.0) rectangle (3.7,0.65);
+    \node[font=\bfseries\small] at (0,0.25)
+        {Masked autoencoder pretraining};
+
+    \node[box] (input) at (0,-0.65)
+        {Prepared flow features\\8 numerical and 11 categorical};
+    \node[box] (mask) at (0,-1.95)
+        {Randomly mask 30\% of fields};
+    \node[box] (encoder) at (0,-3.25)
+        {Transformer encoder\\visible fields only};
+    \node[box] (decoder) at (0,-4.55)
+        {Mean pooling and decoder};
+
+    \node[lossbox] (numeric) at (-1.7,-6.15)
+        {\textbf{Numerical values}\\MSE on masked fields};
+    \node[lossbox] (categorical) at (1.7,-6.15)
+        {\textbf{Categorical values}\\Cross-entropy on masked fields};
+
+    \draw[flow] (input.south) -- (mask.north);
+    \draw[flow] (mask.south) -- (encoder.north);
+    \draw[flow] (encoder.south) -- (decoder.north);
+    \draw[line] (decoder.south) -- (0,-5.45);
+    \draw[flow] (0,-5.45) -| (numeric.north);
+    \draw[flow] (0,-5.45) -| (categorical.north);
+
+    \draw[gray!55, rounded corners=5pt]
+        (4.3,-7.0) rectangle (11.7,0.65);
+    \node[font=\bfseries\small] at (8,0.25)
+        {Downstream RTT prediction (planned)};
+
+    \node[box] (full) at (8,-1.05)
+        {Complete prepared flow};
+    \node[box] (frozen) at (8,-2.55)
+        {Frozen pretrained encoder};
+    \node[box] (head) at (8,-4.05)
+        {Regression head};
+    \node[box] (output) at (8,-5.55)
+        {Predicted $\Delta\mathrm{RTT}$};
+
+    \draw[flow] (full.south) -- (frozen.north);
+    \draw[flow] (frozen.south) -- (head.north);
+    \draw[flow] (head.south) -- (output.north);
+\end{tikzpicture}

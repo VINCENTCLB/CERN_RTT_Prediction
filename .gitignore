@@ -7,6 +7,9 @@ data/
 /submit_meluxina_job.sh
 /slurm-*.out
 
+/report/main.*
+!/report/main.tex
+
 __pycache__/
 *.py[cod]
 .venv/

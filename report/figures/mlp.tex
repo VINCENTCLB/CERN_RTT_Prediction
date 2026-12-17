@@ -1,0 +1,25 @@
+\begin{tikzpicture}[
+    box/.style={
+        draw=black!65,
+        fill=gray!5,
+        rounded corners=3pt,
+        align=center,
+        text width=5.6cm,
+        minimum height=0.75cm,
+        font=\small
+    },
+    flow/.style={-{Latex[length=2mm]}, line width=0.8pt}
+]
+    \node[box] (input) at (0,0)
+        {Numerical features and categorical IDs};
+    \node[box] (embedding) at (0,-1.35)
+        {Embed each categorical field into 8 values\\Join embeddings with numerical features};
+    \node[box] (hidden) at (0,-2.7)
+        {Dense layer with 128 units and ReLU};
+    \node[box] (output) at (0,-4.05)
+        {Predicted $\Delta\mathrm{RTT}$};
+
+    \draw[flow] (input.south) -- (embedding.north);
+    \draw[flow] (embedding.south) -- (hidden.north);
+    \draw[flow] (hidden.south) -- (output.north);
+\end{tikzpicture}

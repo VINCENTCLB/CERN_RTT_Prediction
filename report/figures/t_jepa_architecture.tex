@@ -1,0 +1,183 @@
+\begin{tikzpicture}[
+  x=1.25cm,y=1.16cm,scale=1.22,transform shape,
+  >=Latex,
+  flow/.style={-Latex,line width=1.05pt},
+  block/.style={draw,rounded corners=4pt,line width=1pt,align=center,
+                minimum height=1.22cm,inner sep=5pt,fill=white},
+  caption/.style={font=\small\itshape,align=center},
+  dim/.style={Latex-Latex,line width=.65pt},
+  array/.style={draw,line width=.85pt,fill=white},
+  masked/.style={fill=gray!35}
+]
+  \useasboundingbox (-.25,.85) rectangle (26.15,9.95);
+
+  % Raw feature column and embedding.
+  \node[caption] at (1.30,8.75) {Input};
+  \draw[array] (1.02,5.70) rectangle (1.62,8.48);
+  \foreach \yy in {5.98,6.27,6.56,7.91,8.19}
+    \draw (1.02,\yy) -- (1.62,\yy);
+  \node[font=\tiny] at (1.32,8.33) {192.168};
+  \node[font=\tiny] at (1.32,8.05) {24.292};
+  \node at (1.32,7.27) {$\vdots$};
+  \node[font=\tiny] at (1.32,6.42) {Null};
+  \node[font=\tiny] at (1.32,6.13) {False};
+  \node[font=\tiny] at (1.32,5.84) {0.01};
+  \draw[dim] (.78,5.70) -- (.78,8.48);
+  \node[caption,anchor=east] at (.62,7.10) {$n_{\mathrm{features}}$};
+  \draw[dim] (1.02,5.48) -- (1.62,5.48);
+  \node[caption] at (1.32,5.23) {$1$};
+
+  \node[block,minimum width=2.22cm] (embedding) at (3.46,7.07)
+    {\Large\itshape Embedding};
+  \draw[flow] (1.65,7.07) -- (embedding.west);
+
+  % Tokenized sequence.
+  \node[caption] at (6.05,8.75) {Tokenized input};
+  \draw[array] (5.72,5.76) rectangle (6.47,8.49);
+  \foreach \yy in {6.05,8.00,8.25}
+    \draw (5.72,\yy) -- (6.47,\yy);
+  \node[font=\tiny] at (6.095,8.37) {$[a,\ldots]$};
+  \node[font=\tiny] at (6.095,8.12) {$[b,\ldots]$};
+  \node at (6.095,7.07) {$\vdots$};
+  \node[font=\scriptsize] at (6.095,5.90) {$[\ldots]$};
+  \draw[flow] (embedding.east) -- (5.68,7.07);
+  \draw[dim] (6.61,5.76) -- (6.61,8.49);
+  \node[caption,anchor=west] at (6.75,7.68) {$n_{\mathrm{tokens}}$};
+  \draw[dim] (5.72,5.56) -- (6.47,5.56);
+  \node[caption] at (6.095,5.29) {$d_{\mathrm{embed}}$};
+
+  % Split into target and masking paths.
+  \draw[flow] (7.48,7.07) -- (8.48,7.07) -- (8.48,8.24) -- (9.28,8.24);
+  \draw[line width=1.05pt] (7.48,7.07) -- (8.48,7.07) -- (8.48,5.03);
+  \draw[flow] (6.75,7.07) -- (7.49,7.07);
+  \node[block,minimum width=1.76cm,minimum height=.91cm] (mask) at (8.48,4.65)
+    {\large\itshape Masking};
+
+  % Target encoder and its unmasked representation.
+  \node[block,minimum width=2.02cm,minimum height=1.98cm] (target) at (10.28,8.24)
+    {\Large\itshape Target\\[2mm]\Large\itshape Encoder\\[2mm]
+     \scriptsize FlowVisionTransformer};
+  \node[caption] at (12.87,9.35) {Target representation};
+  \draw[array] (12.37,7.34) rectangle (13.20,9.05);
+  \foreach \yy in {7.60,8.53,8.79}
+    \draw (12.37,\yy) -- (13.20,\yy);
+  \node[font=\scriptsize\ttfamily] at (12.785,8.92) {[...]};
+  \node[font=\scriptsize\ttfamily] at (12.785,8.66) {[...]};
+  \node at (12.785,8.02) {$\vdots$};
+  \node[font=\scriptsize\ttfamily] at (12.785,7.47) {[...]};
+  \draw[flow] (target.east) -- (12.31,8.24);
+  \draw[dim] (13.36,7.34) -- (13.36,9.05);
+  \node[caption,anchor=west] at (13.48,8.19) {$n_{\mathrm{tokens}}$};
+  \draw[dim] (12.37,7.13) -- (13.20,7.13);
+  \node[caption] at (12.785,6.78) {latent space\\dimension};
+
+  % Mask indices and a stack of masked input sequences.
+  \draw[flow] (mask.east) -- (11.50,4.65);
+  \foreach \kind/\x/\y in {1/11.67/4.51,3/12.45/5.20} {
+    \draw[array] (\x,\y) rectangle ++(.35,1.12);
+    \foreach \dy in {.22,.40,.68,.86}
+      \draw (\x,\y+\dy) -- ++(.35,0);
+    \fill[masked] (\x,\y+.68) rectangle ++(.35,.18);
+    \ifnum\kind=1
+      \fill[masked] (\x,\y+.22) rectangle ++(.35,.18);
+    \fi
+    \node[font=\scriptsize] at (\x+.175,\y+.55) {$\vdots$};
+  }
+  \foreach \x/\y in {12.172/5.30,12.235/5.40,12.298/5.50}
+    \fill (\x,\y) circle (.025cm);
+  \node[caption] at (10.65,5.40) {mask indices};
+  \draw[flow] (8.48,4.18) -- (8.48,2.37) -- (9.98,2.37);
+  \foreach \kind/\x/\y/\tone/\shade in {3/11.35/2.48/25/8,2/10.34/2.16/45/16,1/10.02/1.94/100/35} {
+    \draw[array,draw=black!\tone] (\x,\y) rectangle ++(.76,1.70);
+    \foreach \dy in {.24,.48,.90,1.15,1.42}
+      \draw[draw=black!\tone] (\x,\y+\dy) -- ++(.76,0);
+    \node[font=\tiny,text=black!\tone] at (\x+.38,\y+.12) {$[\ldots]$};
+    \ifnum\kind=3
+      \fill[fill=black!\shade] (\x,\y+1.15) rectangle ++(.76,.27);
+      \foreach \dy in {.36,1.025,1.56}
+        \node[font=\tiny,text=black!\tone] at (\x+.38,\y+\dy) {$[\ldots]$};
+    \else\ifnum\kind=2
+      \fill[fill=black!\shade] (\x,\y+.24) rectangle ++(.76,.24);
+      \fill[fill=black!\shade] (\x,\y+1.42) rectangle ++(.76,.28);
+      \foreach \dy in {1.025,1.285}
+        \node[font=\tiny,text=black!\tone] at (\x+.38,\y+\dy) {$[\ldots]$};
+    \else
+      \fill[fill=black!\shade] (\x,\y+.24) rectangle ++(.76,.24);
+      \fill[fill=black!\shade] (\x,\y+.90) rectangle ++(.76,.25);
+      \foreach \dy in {1.285,1.56}
+        \node[font=\tiny,text=black!\tone] at (\x+.38,\y+\dy) {$[\ldots]$};
+    \fi\fi
+    \foreach \dy in {.58,.69,.80}
+      \fill[fill=black!\tone] (\x+.38,\y+\dy) circle (.012cm);
+  }
+  \foreach \x/\y in {11.185/3.245,11.225/3.31,11.265/3.375}
+    \fill (\x,\y) circle (.022cm);
+  \draw[dim] (10.95,1.73) -- (12.09,2.43);
+  \node[caption] at (12.55,1.60) {$n_{\mathrm{masks}}$};
+  \node[caption] at (10.55,1.25) {Masked version of the input};
+
+  % Context encoder, context representations, and predictor.
+  \node[block,minimum width=2.12cm,minimum height=1.95cm] (context) at (14.05,3.07)
+    {\Large\itshape Context\\[2mm]\Large\itshape Encoder\\[2mm]
+     \scriptsize FlowVisionTransformer};
+  \draw[flow] (12.14,3.07) -- (context.west);
+  \foreach \kind/\x/\y/\tone/\shade in {3/17.75/2.88/25/8,2/16.73/2.55/45/16,1/16.42/2.34/100/35} {
+    \draw[array,draw=black!\tone] (\x,\y) rectangle ++(.77,1.70);
+    \foreach \dy in {.24,.48,.90,1.15,1.42}
+      \draw[draw=black!\tone] (\x,\y+\dy) -- ++(.77,0);
+    \node[font=\tiny,text=black!\tone] at (\x+.385,\y+.12) {$[\ldots]$};
+    \ifnum\kind=3
+      \fill[fill=black!\shade] (\x,\y+1.15) rectangle ++(.77,.27);
+      \foreach \dy in {.36,1.025,1.56}
+        \node[font=\tiny,text=black!\tone] at (\x+.385,\y+\dy) {$[\ldots]$};
+    \else\ifnum\kind=2
+      \fill[fill=black!\shade] (\x,\y+.24) rectangle ++(.77,.24);
+      \fill[fill=black!\shade] (\x,\y+1.42) rectangle ++(.77,.28);
+      \foreach \dy in {1.025,1.285}
+        \node[font=\tiny,text=black!\tone] at (\x+.385,\y+\dy) {$[\ldots]$};
+    \else
+      \fill[fill=black!\shade] (\x,\y+.24) rectangle ++(.77,.24);
+      \fill[fill=black!\shade] (\x,\y+.90) rectangle ++(.77,.25);
+      \foreach \dy in {1.285,1.56}
+        \node[font=\tiny,text=black!\tone] at (\x+.385,\y+\dy) {$[\ldots]$};
+    \fi\fi
+    \foreach \dy in {.58,.69,.80}
+      \fill[fill=black!\tone] (\x+.385,\y+\dy) circle (.012cm);
+  }
+  \foreach \x/\y in {17.585/3.515,17.625/3.58,17.665/3.645}
+    \fill (\x,\y) circle (.022cm);
+  \draw[flow] (context.east) -- (16.38,3.07);
+  \draw[dim] (17.57,2.16) -- (18.55,2.69);
+  \node[caption] at (18.30,2.08) {$n_{\mathrm{masks}}$};
+  \node[caption] at (17.18,1.25) {Context representation};
+
+  \node[block,minimum width=2.60cm,minimum height=1.93cm] (predictor) at (20.52,3.07)
+    {\Large\itshape Predictor\\[4mm]\scriptsize NetFlow Predictor};
+  \draw[flow] (18.57,3.07) -- (predictor.west);
+  \draw[flow] (12.84,5.76) -- (19.81,5.76) -- (19.81,3.99);
+
+  % Predicted token representations, one column for each mask.
+  \foreach \x/\y/\tone in {24.84/2.90/25,23.83/2.58/45,23.51/2.37/100} {
+    \draw[array,draw=black!\tone] (\x,\y) rectangle ++(.76,1.69);
+    \foreach \dy in {.27,.54,1.13,1.43}
+      \draw[draw=black!\tone] (\x,\y+\dy) -- ++(.76,0);
+    \foreach \dy in {.135,.405,1.28,1.56}
+      \node[font=\tiny,text=black!\tone] at (\x+.38,\y+\dy) {$[\ldots]$};
+    \foreach \dy in {.68,.83,.98}
+      \fill[fill=black!\tone] (\x+.38,\y+\dy) circle (.012cm);
+  }
+  \foreach \x/\y in {24.675/3.545,24.715/3.61,24.755/3.675}
+    \fill (\x,\y) circle (.022cm);
+  \draw[flow] (predictor.east) -- (23.45,3.07);
+  \draw[dim] (23.51,2.14) -- (24.27,2.14);
+  \node[caption] at (23.89,1.79) {latent space dimension};
+  \node[caption] at (23.91,1.25) {Prediction of the tokenized input};
+
+  % Reconstruction loss receives the target and predicted representations.
+  \node[block,minimum width=1.76cm,minimum height=.70cm] (loss) at (23.90,5.73)
+    {\Large\itshape Loss};
+  \draw[flow] (13.99,8.24) -- (23.90,8.24) -- (loss.north);
+  \draw[flow] (23.89,4.59) -- (loss.south);
+  \draw[flow,black!55] (24.20,4.61) -- (24.20,5.34);
+  \draw[flow,black!35] (25.35,4.57) -- (25.35,5.15) -- (24.52,5.15) -- (24.52,5.40);
+\end{tikzpicture}
