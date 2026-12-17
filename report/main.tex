@@ -186,7 +186,7 @@ Figure~\ref{fig:jepa-architecture} shows the model architecture. The execution i
 
 
 \begin{itemize}
-  \item \textbf{Pretraining:}  The context encoder processes visible feature tokens, while the predictor estimates representations of masked tokens produced by the target encoder. Backpropagating the loss (hyperparameter) between the predicted and target representations updates the context encoder and the predictor. The target encoder is updated via an exponential moving average (EMA): 
+  \item \textbf{Pretraining:}  The context encoder processes visible feature tokens, while the predictor estimates representations of masked tokens produced by the target encoder. Backpropagating the smooth L1 loss between the predicted and target representations updates the context encoder and the predictor. The target encoder is updated via an exponential moving average (EMA): 
   $\theta_{\text{target}, t} = \tau \theta_{\text{target}, t-1} + (1 - \tau)\theta_{\text{context}, t}$
   
 
@@ -201,8 +201,7 @@ l_n = \begin{cases}
   |\hat{y}_n - y_n| - 0.5\beta, & \text{otherwise}
 \end{cases}
 \]
-  we update the MLP head and the encoder (optionally).
-
+  we update the MLP head and the encoder (optionally, but here not).
 
   \item \textbf{Inference:} From a valid input flow, we extract the representations of the features using the encoder and predict the scaled $\Delta\mathrm{RTT}$ with the MLP head.
 \end{itemize}
@@ -339,8 +338,11 @@ data split. The Firefly telemetry covers roughly one week, so
 performance in other time periods remains an open question.
 
 \subsection{Future Directions}
+As shown in Figure~\ref{fig:jepa-pretraining}, T-JEPA's pretraining loss was still
+decreasing after three epochs, suggesting longer pretraining could improve
+representations and downstream accuracy while tracking collapse metrics.  
 
-A follow-up study could compare random and network-aware masking
+A follow-up study could also compare random and network-aware masking
 for T-JEPA at several masking rates. It could also vary the
 masking rate for the autoencoder and test longer pretraining for
 both models. We would rank configurations by the validation MAE
@@ -554,30 +556,6 @@ settings. A separate benchmark compared runtime and validation
 MAE to choose the batch sizes for masked autoencoder pretraining
 and for both stages of T-JEPA.
 
-\begin{table*}[!t]
-    \centering
-    \small
-    \caption{Training settings for the final four-seed experiment.
-    AE denotes the masked autoencoder.}
-    \label{tab:full-training-settings}
-    \begin{tabular}{@{}lllrrrl@{}}
-        \toprule
-        Stage & Objective & Optimizer & Learning rate
-              & Weight decay & Batch size & Epochs \\
-        \midrule
-        Supervised MLP
-            & $L_1$ & Adam & 0.001 & 0 & 4,096 & Up to 12 \\
-        AE pretraining
-            & Reconstruction & AdamW & 0.001 & $10^{-5}$ & 2,048 & 3 \\
-        AE regression head
-            & $L_1$ & AdamW & 0.003 & $10^{-5}$ & 128 & Up to 8 \\
-        T-JEPA pretraining
-            & Smooth $L_1$ & AdamW & 0.001 & 0 & 1,024 & 3 \\
-        T-JEPA regression head
-            & Smooth $L_1$ & AdamW & 0.001 & 0 & 1,024 & Up to 8 \\
-        \bottomrule
-    \end{tabular}
-\end{table*}
 Both pretraining stages completed three epochs. We selected
 the AE encoder by validation reconstruction loss and kept the
 T-JEPA target encoder from the end of pretraining. For the
@@ -696,6 +674,32 @@ for seeds 42--44 with the learning-rate study above.
     \end{tabular}
 \end{table}
 
+
+\begin{table*}[!t]
+    \centering
+    \small
+    \caption{Training settings for the final four-seed experiment.
+    AE denotes the masked autoencoder.}
+    \label{tab:full-training-settings}
+    \begin{tabular}{@{}lllrrrl@{}}
+        \toprule
+        Stage & Objective & Optimizer & Learning rate
+              & Weight decay & Batch size & Epochs \\
+        \midrule
+        Supervised MLP
+            & $L_1$ & Adam & 0.001 & 0 & 4,096 & Up to 12 \\
+        AE pretraining
+            & Reconstruction & AdamW & 0.001 & $10^{-5}$ & 2,048 & 3 \\
+        AE regression head
+            & $L_1$ & AdamW & 0.003 & $10^{-5}$ & 128 & Up to 8 \\
+        T-JEPA pretraining
+            & Smooth $L_1$ & AdamW & 0.001 & 0 & 1,024 & 3 \\
+        T-JEPA regression head
+            & Smooth $L_1$ & AdamW & 0.001 & 0 & 1,024 & Up to 8 \\
+        \bottomrule
+    \end{tabular}
+\end{table*}
+
 The one-layer encoder had the lowest mean validation RMSE at
 each width. The width-96 one-layer model had the lowest mean
 MAE overall, and the width-48 one-layer model had the lowest
@@ -705,19 +709,44 @@ width-96 encoder, including feature embeddings and excluding
 the predictor and regression head. The final full-data
 comparison used the width-96 encoder with two layers.
 
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=0.9\textwidth]{figures/jepa execution/phase1_pretraining.png}
+  \caption{T-JEPA pretraining loss and representation collapse metrics across the 3 training epochs.}
+  \label{fig:jepa-pretraining}
+\end{figure*}
+
+\begin{figure*}[!b]
+  \centering
+  \includegraphics[width=0.9\textwidth]{figures/jepa execution/phase2_finetuning.png}
+  \caption{Finetuning $\Delta\mathrm{RTT}$ predictions of T-JEPA across the 4 finetuning epochs.}
+  \label{fig:jepa-finetuning}
+\end{figure*}
+\clearpage
+
+Figures 2 and 3 illustrate T-JEPA pretraining and finetuning 
+metrics across the epochs in one example run. The pretraining 
+loss decreases across the three epochs while the representation 
+collapse metrics remain stable, indicating that the model is 
+learning meaningful representations without collapsing. 
+During finetuning, the training MAE remains relatively 
+stable while the validation MAE increases, suggesting potential 
+overfitting. 
+
+
 \section{Use of AI}
 \label{app:ai-use}
-
-Aurore: I used OpenAI Codex to help write and debug code. I also used
+\begin{itemize}
+  \item \textbf{Aurore:} I used OpenAI Codex to help write and debug code. I also used
 it to revise this report and help formatting LaTeX
 figures. 
 
-Kora(Jiayi): I used Codex and Claude to assist with code 
-implementation and debugging, refine the wording of the report, and 
+  \item \textbf{Kora(Jiayi):} I used Codex and Claude to assist with code 
+  implementation and debugging, refine the wording of the report, and 
 improve LaTeX formatting.
 
-Vincent: I used Gemini to help write and debug code. I also used it for formatting laTeX formulas.
-
+  \item \textbf{Vincent:} I used Gemini to discuss encapsulation, refactor and debug code. I also used it for formatting laTeX formulas.
+\end{itemize}
 \section{Ethical Considerations}
 Working on $\Delta\text{RTT}$ prediction using Firefly telemetry introduces multiple ethical risks across different dimensions: welfare (where model errors could lead to misrouted traffic and the exposed system could face adversarial attacks or misuse), fairness (with the potential for uneven accuracy or bias across IP versions, prefixes, ports, applications, experiments, or underrepresented network segments and hosts), privacy (as IP addresses, ports, timestamps, and enrichment metadata could allow the inference or leakage of endpoint, host, or user activity patterns even from flow telemetry), and sustainability (due to the compute energy, hardware and water footprint, and engineering effort required for pretraining  and multi-split runs across tens of millions of flows).
 \label{app:ethics}
