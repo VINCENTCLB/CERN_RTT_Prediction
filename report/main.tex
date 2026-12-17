@@ -368,6 +368,11 @@ best choice when measured by MAE. A matched experiment that
 varies only whether the encoder is pretrained would help determine
 how much pretraining contributes to RTT prediction.
 
+\section*{Acknowledgments}
+We would like to thank our supervisor, \mbox{Maria del Carmen Misa Moreira},
+for her guidance throughout the project and for the opportunity to
+work on this research.
+
 \newpage
 \begin{thebibliography}{4}
 \bibitem{scarf} D. Bahri et al., ``SCARF: Self-Supervised Contrastive Learning using Random Feature Corruption,'' 2021. [Online]. Available: \url{https://arxiv.org/abs/2106.15147}
@@ -709,30 +714,49 @@ width-96 encoder, including feature embeddings and excluding
 the predictor and regression head. The final full-data
 comparison used the width-96 encoder with two layers.
 
-\begin{figure*}[!t]
+\noindent\begin{minipage}{\columnwidth}
+Figures~\ref{fig:jepa-pretraining} and~\ref{fig:jepa-finetuning}
+illustrate T-JEPA pretraining and finetuning metrics across the
+epochs in one example run. The pretraining loss decreases across
+the three epochs while the representation collapse metrics remain
+stable, indicating that the model is learning meaningful
+representations without collapsing. During finetuning, the training
+MAE remains relatively stable while the validation MAE increases,
+suggesting potential overfitting.
+
+\par\medskip
+{%
   \centering
-  \includegraphics[width=0.9\textwidth]{figures/jepa execution/phase1_pretraining.png}
-  \caption{T-JEPA pretraining loss and representation collapse metrics across the 3 training epochs.}
+  \includegraphics[width=\linewidth]{figures/jepa execution/phase1_pretraining.png}
+  \captionof{figure}{T-JEPA pretraining loss and representation collapse metrics across the 3 training epochs.}
   \label{fig:jepa-pretraining}
-\end{figure*}
 
-\begin{figure*}[!b]
-  \centering
-  \includegraphics[width=0.9\textwidth]{figures/jepa execution/phase2_finetuning.png}
-  \caption{Finetuning $\Delta\mathrm{RTT}$ predictions of T-JEPA across the 4 finetuning epochs.}
+  \par\medskip
+  \includegraphics[width=\linewidth]{figures/jepa execution/phase2_finetuning.png}
+  \captionof{figure}{Finetuning $\Delta\mathrm{RTT}$ predictions of T-JEPA across the 4 finetuning epochs.}
   \label{fig:jepa-finetuning}
-\end{figure*}
-\clearpage
+  \par
+}
+\end{minipage}
 
-Figures 2 and 3 illustrate T-JEPA pretraining and finetuning 
-metrics across the epochs in one example run. The pretraining 
-loss decreases across the three epochs while the representation 
-collapse metrics remain stable, indicating that the model is 
-learning meaningful representations without collapsing. 
-During finetuning, the training MAE remains relatively 
-stable while the validation MAE increases, suggesting potential 
-overfitting. 
+\section{Ethical Considerations}
+\label{app:ethics}
+Working on $\Delta\text{RTT}$ prediction using Firefly telemetry introduces multiple ethical risks across different dimensions: welfare (where model errors could lead to misrouted traffic and the exposed system could face adversarial attacks or misuse), fairness (with the potential for uneven accuracy or bias across IP versions, prefixes, ports, applications, experiments, or underrepresented network segments and hosts), privacy (as IP addresses, ports, timestamps, and enrichment metadata could allow the inference or leakage of endpoint, host, or user activity patterns even from flow telemetry), and sustainability (due to the compute energy, hardware and water footprint, and engineering effort required for pretraining  and multi-split runs across tens of millions of flows).
 
+We examined whether IP prefixes could still link repeated transfers
+to a single address. We replaced full source and destination IP addresses
+in the model inputs with IPv4 /16 and IPv6 /24 prefixes, which gave
+the lowest validation MAE in our preliminary study
+(Appendix~\ref{app:prefix-ablation}). We then counted distinct source IP addresses per prefix
+across all 67,244,519 raw flows. Of the 268 source prefixes, 94
+contained only one observed source address and accounted for 372,239
+flows (0.55\% of the total). In 82 of those 94 prefixes, we observed
+multiple flows from that address. Since we kept the experiment name
+and hour of day, someone who knows a lab's prefix could infer its
+transfer schedule from individual records. We consider the potential
+harm moderate because this could expose a team's routine even if
+individual researchers remain anonymous. We judge disclosure unlikely
+from this report alone since we present only aggregate results.
 
 \section{Use of AI}
 \label{app:ai-use}
@@ -745,11 +769,7 @@ figures.
   implementation and debugging, refine the wording of the report, and 
 improve LaTeX formatting.
 
-  \item \textbf{Vincent:} I used Gemini to discuss encapsulation, refactor and debug code. I also used it for formatting laTeX formulas.
+  \item \textbf{Vincent:} I used Gemini to discuss encapsulation, refactor and debug code. I also used it for formatting \LaTeX{} formulas.
 \end{itemize}
-\section{Ethical Considerations}
-Working on $\Delta\text{RTT}$ prediction using Firefly telemetry introduces multiple ethical risks across different dimensions: welfare (where model errors could lead to misrouted traffic and the exposed system could face adversarial attacks or misuse), fairness (with the potential for uneven accuracy or bias across IP versions, prefixes, ports, applications, experiments, or underrepresented network segments and hosts), privacy (as IP addresses, ports, timestamps, and enrichment metadata could allow the inference or leakage of endpoint, host, or user activity patterns even from flow telemetry), and sustainability (due to the compute energy, hardware and water footprint, and engineering effort required for pretraining  and multi-split runs across tens of millions of flows).
-\label{app:ethics}
-
 
 \end{document}
