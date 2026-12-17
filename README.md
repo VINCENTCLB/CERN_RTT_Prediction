@@ -138,28 +138,31 @@ prepared cache with these checkpoints.
 
 ## Project layout
 
+Directories end with `/` and appear above the files at the repository root.
+
 ```text
 CERN_RTT_Prediction/
-├── config/                # Model settings, tuning, and comparison seeds
-├── processing/            # Shared preprocessing, batch readers, and metrics
-├── architecture/          # Shared transformer layers and model builders
-├── MLP/                   # Supervised baseline and tuning
-├── autoencoder/           # Masked pretraining and frozen regression probes
-├── T_JEPA/                # T-JEPA training, evaluation, and sweeps
-├── experiments/           # MLP sample studies and the Tiny JEPA prototype
-├── scripts/               # Launcher settings and training benchmarks
-├── tests/                 # Automated tests
-├── data exploration.ipynb # Exploratory analysis of the Firefly data
-├── docs/                  # Workflow guides and audit notes
-├── results/               # Results tables and reproduction notes
-├── report/                # Compiled project report
-├── submit_meluxina.sh     # Slurm launcher
-├── pyproject.toml         # Project and development dependencies
-├── uv.lock                # Locked Python environment
-├── requirements.txt       # pip dependencies for the Tiny JEPA prototype
-├── student_dataset/       # Local Firefly data (ignored by Git)
-└── data/                  # Local caches, checkpoints, and run outputs (ignored by Git)
+├── config/                 # Experiment settings, tuning grids, and seeds
+├── processing/             # Shared data preparation, Parquet readers, and metrics
+├── architecture/           # Shared transformer layers and model builders
+├── MLP/                    # Supervised baseline and tuning
+├── autoencoder/            # Masked pretraining and frozen regression probes
+├── T_JEPA/                 # T-JEPA training, evaluation, and sweeps
+├── experiments/            # MLP sample studies and the Tiny JEPA prototype
+├── scripts/                # MeluXina launcher helpers and training benchmarks
+├── tests/                  # Automated tests
+├── docs/                   # Workflow guides and audit notes
+├── results/                # Results tables and reproduction notes
+├── report/                 # LaTeX source, figures, and compiled report
+├── data exploration.ipynb  # Firefly data exploration
+├── submit_meluxina.sh      # Slurm entry point for the full comparison
+├── pyproject.toml          # Python dependencies and development tools
+├── uv.lock                 # Locked environment for the main workflows
+└── requirements.txt        # pip dependencies for the Tiny JEPA prototype
 ```
+
+Keep the Firefly input files in `student_dataset/` and generated caches,
+checkpoints, and run outputs in `data/`. Git ignores both directories.
 
 ## Tests
 
