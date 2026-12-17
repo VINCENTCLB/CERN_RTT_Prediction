@@ -7,15 +7,15 @@ import csv
 import hashlib
 import json
 import sys
+from dataclasses import asdict
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
-from typing import Callable
 from architecture.model import (
     ftransformer_base,
     ftransformer_large,
@@ -23,21 +23,25 @@ from architecture.model import (
     ftransformer_tiny,
     netflow_predictor,
 )
-from MLP.prepare import FullDataPreparation
-from MLP.prepare_sample import prepare_sample
+from processing.batches import LabeledBatches
+from processing.metrics import RegressionErrors
+from processing.prepare import FullDataPreparation
+from processing.prepare_sample import prepare_sample
+from processing.prepared_files import new_pair_metadata
 from processing.preprocessor import FullPreprocessor, parse_flow_starts
-from processing.training import FrozenBatches, progress, restore_pretraining, save_pretraining
-from T_JEPA.batch_JEPA import LabeledBatches, new_pair_metadata
+from processing.training import (
+    FrozenBatches,
+    progress,
+    restore_pretraining,
+    save_pretraining,
+)
+from T_JEPA.config import JepaExperimentConfig, MaskSamplerFn
 from T_JEPA.JEPA import JEPA
 from T_JEPA.plotting import JepaPlotter
-
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-
-
-MaskSamplerFn = Callable[[int, int, torch.device], tuple[torch.Tensor, torch.Tensor]]
 
 
 def default_disjoint_mask_sampler(
@@ -57,71 +61,6 @@ def default_disjoint_mask_sampler(
         return ctx_masks, tgt_masks
 
     return _sample
-
-@dataclass
-class JepaExperimentConfig:
-    """All tunable hyperparameters and paths for a modular JEPA experiment."""
-
-    output_dir: Path
-
-    # Data sources: either supply an existing `prepared_dir` with {split}_features.parquet &
-    # {split}_targets.parquet, or supply `dataset_dir` to prepare sample/full data into `prepared_dir`.
-    prepared_dir: Path | None = None
-    dataset_dir: Path | None = None
-    use_sample_prep: bool = True
-    sample_train_rows: int = 2000
-    sample_val_rows: int = 500
-    sample_hash_threshold: int = 100
-
-    # Batching & general training
-    batch_size: int = 1024
-    seed: int = 42
-    patience: int = 3
-    max_eval_train_batches: int | None = 128
-    device: str = "auto"
-    save_plots: bool = True
-
-    # Encoder & predictor architecture hyperparameters
-    encoder_variant: str = "tiny"
-    encoder_depth: int = 2
-    predictor_embed_dim: int = 48
-    predictor_depth: int = 2
-    predictor_num_heads: int = 4
-    head_hidden_dim: int = 128
-
-    # Phase 1: JEPA pretraining hyperparameters
-    pretrain_epochs: int = 2
-    pretrain_lr: float = 1e-3
-    pretrain_weight_decay: float = 0.0
-    context_ratio: float = 0.6
-    target_ratio: float = 0.4
-    ema_tau: float = 0.996
-    ema_tau_end: float | None = 0.999
-    loss_type: str = "smooth_l1"
-    huber_beta: float = 1.0
-    normalize_targets: bool = True
-    log_collapse_every: int = 10
-
-    # Phase 2: Downstream delta_rtt fine-tuning / probing hyperparameters
-    finetune_epochs: int = 2
-    head_lr: float = 1e-3
-    encoder_lr: float = 1e-4
-    finetune_weight_decay: float = 0.0
-    freeze_encoder: bool = True
-    use_target_encoder: bool = True
-    cache_embeddings: bool = False
-
-    # Optional custom callables for advanced experimentation
-    encoder_builder: Callable[[list[int], int], torch.nn.Module] | None = field(
-        default=None, repr=False
-    )
-    predictor_builder: Callable[[int, int], torch.nn.Module] | None = field(
-        default=None, repr=False
-    )
-    mask_sampler: MaskSamplerFn | None = field(default=None, repr=False)
-
-    # Sweeps use validation for selection and leave the test files unopened.
-    include_test: bool = True
 
 
 class JepaPipelineRunner:
@@ -301,9 +240,15 @@ class JepaPipelineRunner:
         return prep_dir
 
     def _open_loaders(self, prep_dir: Path) -> None:
+        self.close()
+        for split in ("train", "validation"):
+            self._open_split(prep_dir, split)
+
+    def _open_split(self, prep_dir: Path, split: str) -> None:
         assert self.preprocessor is not None
-        num_features = len(self.preprocessor.numeric_columns)
-        category_sizes = self.preprocessor.category_sizes()
+        if not (prep_dir / f"{split}_features.parquet").exists():
+            return
+        has_targets = (prep_dir / f"{split}_targets.parquet").exists()
         meta_path = prep_dir / "preparation.json"
         expected_counts = (
             json.loads(meta_path.read_text(encoding="utf-8")).get("counts", {})
@@ -311,26 +256,20 @@ class JepaPipelineRunner:
             else {}
         )
 
-        self.close()
-        splits = ("train", "validation")
-        if self.config.include_test:
-            splits += ("test",)
-        for split in splits:
-            feat_file = prep_dir / f"{split}_features.parquet"
-            tgt_file = prep_dir / f"{split}_targets.parquet"
-            if not feat_file.exists():
-                continue
-            has_targets = tgt_file.exists()
-            loader = LabeledBatches(
-                prep_dir, split, num_features, category_sizes, include_targets=has_targets
-            )
-            if split in expected_counts and loader.count != expected_counts[split]:
-                loader.close()
-                raise ValueError(f"Prepared {split} count does not match metadata")
-            if loader.count == 0 and (split == "validation" or has_targets):
-                loader.close()
-                raise ValueError(f"{split.capitalize()} split must contain at least one row.")
-            self.loaders[split] = loader
+        loader = LabeledBatches(
+            directory=prep_dir,
+            split=split,
+            num_features=len(self.preprocessor.numeric_columns),
+            category_sizes=self.preprocessor.category_sizes(),
+            include_targets=has_targets,
+        )
+        if split in expected_counts and loader.count != expected_counts[split]:
+            loader.close()
+            raise ValueError(f"Prepared {split} count does not match metadata")
+        if loader.count == 0 and (split == "validation" or has_targets):
+            loader.close()
+            raise ValueError(f"{split.capitalize()} split must contain at least one row.")
+        self.loaders[split] = loader
 
     def close(self) -> None:
         """Close all open Parquet batch readers."""
@@ -604,12 +543,10 @@ class JepaPipelineRunner:
         if loader is None or not loader.include_targets:
             raise ValueError(f"Split '{split}' is unavailable or lacks targets for evaluation")
 
-        totals = {
-            "jepa": [0.0, 0.0],
-            "zero_change": [0.0, 0.0],
-            "training_median": [0.0, 0.0],
+        errors = {
+            name: RegressionErrors()
+            for name in ("jepa", "zero_change", "training_median")
         }
-        count = 0
         center = getattr(self.preprocessor, "target_center", 0.0)
 
         self.model.eval()
@@ -636,11 +573,8 @@ class JepaPipelineRunner:
                 "training_median": np.full_like(raw_labels, center),
             }
             for name, pred_vals in preds_by_model.items():
-                err = pred_vals - raw_labels
-                totals[name][0] += float(np.abs(err).sum())
-                totals[name][1] += float(np.square(err).sum())
+                errors[name].add(pred_vals, raw_labels)
 
-            count += len(raw_labels)
             if writer is not None:
                 abs_err = np.abs(jepa_preds - raw_labels)
                 writer.writerow([
@@ -654,12 +588,7 @@ class JepaPipelineRunner:
             if max_batches is not None and batch_idx >= max_batches:
                 break
 
-        if count == 0:
-            raise ValueError(f"Cannot score {split} without labeled rows.")
-        return {
-            name: {"mae": abs_sum / count, "rmse": (sq_sum / count) ** 0.5}
-            for name, (abs_sum, sq_sum) in totals.items()
-        }
+        return {name: metric.compute(split) for name, metric in errors.items()}
 
     def _checkpoint_config(self) -> dict:
         return {
@@ -694,8 +623,8 @@ class JepaPipelineRunner:
         state = self._restore_checkpoint(path)
         return int(state["epoch"]), float(state["best_mae"])
 
-    def finetune_and_evaluate(self, log_dir: Path, resume: bool = False) -> dict:
-        """Phase 2 & 3: Supervised delta_rtt training, validation selection, and test evaluation."""
+    def finetune(self, log_dir: Path, resume: bool = False) -> tuple[int, str]:
+        """Fit the RTT head and select its checkpoint by validation MAE."""
         assert self.model is not None
         cfg = self.config
         if cfg.patience < 0:
@@ -704,7 +633,6 @@ class JepaPipelineRunner:
         last_path = log_dir / "last.pt"
         best_path = log_dir / "best.pt"
         history_path = log_dir / "history.json"
-        results_path = log_dir / "results.json"
 
         epoch_done = 0
         best_mae = float("inf")
@@ -886,22 +814,32 @@ class JepaPipelineRunner:
             )
 
         print(f"Best checkpoint saved at epoch {best_epoch} with MAE={best_mae:.4f}")
-        best_epoch, _ = self.load_checkpoint(best_path)
+        stopped_epoch = history[-1]["epoch"] if history else epoch_done
+        stop_reason = "early_stopping" if stopped_early else "max_epochs"
+        return stopped_epoch, stop_reason
+
+    def evaluate_best_checkpoint(
+        self, prep_dir: Path, stopped_epoch: int, stop_reason: str
+    ) -> dict:
+        best_epoch, _ = self.load_checkpoint(self.output_dir / "best.pt")
+        if self.config.include_test:
+            self._open_split(prep_dir, "test")
 
         results: dict = {
             "rows": {split: reader.count for split, reader in self.loaders.items()},
             "validation_pair_id": self.loaders["validation"].pair_id,
             "preprocessor_hash": self.preprocessor_hash,
             "best_epoch": best_epoch,
-            "stopped_epoch": history[-1]["epoch"] if history else epoch_done,
-            "stop_reason": "early_stopping" if stopped_early else "max_epochs",
+            "stopped_epoch": stopped_epoch,
+            "stop_reason": stop_reason,
             "config": self._checkpoint_config(),
             "validation": self.evaluate_split("validation"),
         }
-        if "test" in self.loaders and self.loaders["test"].include_targets:
+        if self.config.include_test:
             results["test"] = self.evaluate_split("test")
             results["test_pair_id"] = self.loaders["test"].pair_id
 
+        results_path = self.output_dir / "results.json"
         pending_results = results_path.with_suffix(".tmp")
         pending_results.write_text(json.dumps(results, indent=2), encoding="utf-8")
         pending_results.replace(results_path)
@@ -942,7 +880,8 @@ class JepaPipelineRunner:
                 )
                 if self.plotter is not None:
                     self.plotter.plot_pretraining(pretrain_history)
-            return self.finetune_and_evaluate(self.output_dir, resume=continuing)
+            stopped_epoch, stop_reason = self.finetune(self.output_dir, resume=continuing)
+            return self.evaluate_best_checkpoint(prep_dir, stopped_epoch, stop_reason)
         finally:
             self.close()
 
@@ -950,42 +889,126 @@ class JepaPipelineRunner:
 def parse_args() -> JepaExperimentConfig:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--prepared-dir", type=Path, default=None)
-    parser.add_argument("--dataset-dir", type=Path, default=None)
-    parser.add_argument("--full-prep", action="store_true", help="Use prepare.py full flow instead of sample")
-    parser.add_argument("--sample-train-rows", type=int, default=2000)
-    parser.add_argument("--sample-val-rows", type=int, default=500)
-    parser.add_argument("--sample-hash-threshold", type=int, default=100)
+    parser.add_argument(
+        "--prepared-dir", type=Path, default=JepaExperimentConfig.prepared_dir
+    )
+    parser.add_argument(
+        "--dataset-dir", type=Path, default=JepaExperimentConfig.dataset_dir
+    )
+    parser.add_argument(
+        "--full-prep",
+        action="store_true",
+        default=not JepaExperimentConfig.use_sample_prep,
+        help="Use prepare.py full flow instead of sample",
+    )
+    parser.add_argument(
+        "--sample-train-rows", type=int, default=JepaExperimentConfig.sample_train_rows
+    )
+    parser.add_argument(
+        "--sample-val-rows", type=int, default=JepaExperimentConfig.sample_val_rows
+    )
+    parser.add_argument(
+        "--sample-hash-threshold",
+        type=int,
+        default=JepaExperimentConfig.sample_hash_threshold,
+    )
 
-    parser.add_argument("--batch-size", type=int, default=JepaExperimentConfig.batch_size)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--patience", type=int, default=3)
-    parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument(
+        "--batch-size", type=int, default=JepaExperimentConfig.batch_size
+    )
+    parser.add_argument("--seed", type=int, default=JepaExperimentConfig.seed)
+    parser.add_argument("--patience", type=int, default=JepaExperimentConfig.patience)
+    parser.add_argument("--device", type=str, default=JepaExperimentConfig.device)
 
-    parser.add_argument("--encoder-depth", type=int, default=2)
-    parser.add_argument("--predictor-embed-dim", type=int, default=48)
-    parser.add_argument("--predictor-depth", type=int, default=2)
-    parser.add_argument("--predictor-num-heads", type=int, default=4)
-    parser.add_argument("--head-hidden-dim", type=int, default=128)
+    parser.add_argument(
+        "--encoder-depth", type=int, default=JepaExperimentConfig.encoder_depth
+    )
+    parser.add_argument(
+        "--predictor-embed-dim",
+        type=int,
+        default=JepaExperimentConfig.predictor_embed_dim,
+    )
+    parser.add_argument(
+        "--predictor-depth", type=int, default=JepaExperimentConfig.predictor_depth
+    )
+    parser.add_argument(
+        "--predictor-num-heads",
+        type=int,
+        default=JepaExperimentConfig.predictor_num_heads,
+    )
+    parser.add_argument(
+        "--head-hidden-dim", type=int, default=JepaExperimentConfig.head_hidden_dim
+    )
 
-    parser.add_argument("--pretrain-epochs", type=int, default=2)
-    parser.add_argument("--pretrain-lr", type=float, default=1e-3)
-    parser.add_argument("--pretrain-weight-decay", type=float, default=0.0)
-    parser.add_argument("--context-ratio", type=float, default=0.6)
-    parser.add_argument("--target-ratio", type=float, default=0.4)
-    parser.add_argument("--ema-tau", type=float, default=0.996)
-    parser.add_argument("--ema-tau-end", type=float, default=0.999)
-    parser.add_argument("--loss-type", choices=("smooth_l1", "mse", "l1"), default="smooth_l1")
-    parser.add_argument("--huber-beta", type=float, default=1.0)
-    parser.add_argument("--no-normalize-targets", action="store_true")
+    parser.add_argument(
+        "--pretrain-epochs", type=int, default=JepaExperimentConfig.pretrain_epochs
+    )
+    parser.add_argument(
+        "--pretrain-lr", type=float, default=JepaExperimentConfig.pretrain_lr
+    )
+    parser.add_argument(
+        "--pretrain-weight-decay",
+        type=float,
+        default=JepaExperimentConfig.pretrain_weight_decay,
+    )
+    parser.add_argument(
+        "--context-ratio", type=float, default=JepaExperimentConfig.context_ratio
+    )
+    parser.add_argument(
+        "--target-ratio", type=float, default=JepaExperimentConfig.target_ratio
+    )
+    parser.add_argument("--ema-tau", type=float, default=JepaExperimentConfig.ema_tau)
+    parser.add_argument(
+        "--ema-tau-end", type=float, default=JepaExperimentConfig.ema_tau_end
+    )
+    parser.add_argument(
+        "--loss-type",
+        choices=("smooth_l1", "mse", "l1"),
+        default=JepaExperimentConfig.loss_type,
+    )
+    parser.add_argument(
+        "--huber-beta", type=float, default=JepaExperimentConfig.huber_beta
+    )
+    parser.add_argument(
+        "--no-normalize-targets",
+        action="store_true",
+        default=not JepaExperimentConfig.normalize_targets,
+    )
 
-    parser.add_argument("--finetune-epochs", type=int, default=2)
-    parser.add_argument("--head-lr", type=float, default=1e-3)
-    parser.add_argument("--encoder-lr", type=float, default=1e-4)
-    parser.add_argument("--finetune-weight-decay", type=float, default=0.0)
-    parser.add_argument("--unfreeze-encoder", action="store_true")
-    parser.add_argument("--cache-embeddings", action="store_true", help="Cache frozen train and validation encodings in RAM")
-    parser.add_argument("--use-context-encoder", action="store_true")
+    parser.add_argument(
+        "--finetune-epochs", type=int, default=JepaExperimentConfig.finetune_epochs
+    )
+    parser.add_argument("--head-lr", type=float, default=JepaExperimentConfig.head_lr)
+    parser.add_argument(
+        "--encoder-lr", type=float, default=JepaExperimentConfig.encoder_lr
+    )
+    parser.add_argument(
+        "--finetune-weight-decay",
+        type=float,
+        default=JepaExperimentConfig.finetune_weight_decay,
+    )
+    parser.add_argument(
+        "--unfreeze-encoder",
+        action="store_true",
+        default=not JepaExperimentConfig.freeze_encoder,
+    )
+    parser.add_argument(
+        "--cache-embeddings",
+        action="store_true",
+        default=JepaExperimentConfig.cache_embeddings,
+        help="Cache frozen train and validation encodings in RAM",
+    )
+    parser.add_argument(
+        "--use-context-encoder",
+        action="store_true",
+        default=not JepaExperimentConfig.use_target_encoder,
+    )
+    parser.add_argument(
+        "--evaluate-test",
+        action="store_true",
+        default=JepaExperimentConfig.include_test,
+        help="Score the held-out test split using the validation-selected checkpoint",
+    )
     parser.add_argument("--resume", action="store_true")
 
     args = parser.parse_args()
@@ -1023,6 +1046,7 @@ def parse_args() -> JepaExperimentConfig:
         freeze_encoder=not args.unfreeze_encoder,
         cache_embeddings=args.cache_embeddings,
         use_target_encoder=not args.use_context_encoder,
+        include_test=args.evaluate_test,
     )
     cfg._resume = args.resume  # type: ignore[attr-defined]
     return cfg

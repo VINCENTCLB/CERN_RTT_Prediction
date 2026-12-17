@@ -11,7 +11,7 @@ from torch import nn
 
 from architecture.blocks import FlowVisionTransformer
 from architecture.model import FTRANSFORMER_ATTN_HEADS
-from T_JEPA.run_JEPA import JepaExperimentConfig
+from T_JEPA.config import JepaExperimentConfig
 from T_JEPA.sweep import run_sweep
 
 HEADS = FTRANSFORMER_ATTN_HEADS["tiny"]

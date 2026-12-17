@@ -28,8 +28,8 @@ prepared=${RTT_PREPARED_DIR:-"$out/prepared"}
 raw=${RTT_DATASET_DIR:-"$PWD/student_dataset"}
 python=(uv run --no-sync python)
 worker_command=(bash "$PWD/submit_meluxina.sh")
-ae_batch=${RTT_AE_BATCH_SIZE:-2048}
-jepa_batch=${RTT_JEPA_BATCH_SIZE:-1024}
+ae_batch_override=${RTT_AE_BATCH_SIZE:-}
+jepa_batch_override=${RTT_JEPA_BATCH_SIZE:-}
 smoke=0
 if [[ ${1:-} == --smoke ]]; then
     shift
@@ -40,9 +40,20 @@ if [[ ${1:-} == --smoke ]]; then
 fi
 
 train_seed() {
-    local seed=$1 job="$out/seed-$1" stage
-    local -a mlp=(--config configs/mlp.yaml --data-dir "$prepared"
-                  --output-dir "$job/mlp" --seed "$seed" --device cuda)
+    local seed=$1 job="$out/seed-$1" stage runtime device ae_batch cache_embeddings
+    runtime=$("${python[@]}" -c '
+import json
+import sys
+from pathlib import Path
+
+settings = json.loads(Path(sys.argv[1]).read_text())["effective_settings"]
+print(settings["device"], settings["ae_pretrain"]["batch_size"], int(settings["cache_embeddings"]))
+' "$out/run.json")
+    read -r device ae_batch cache_embeddings <<< "$runtime"
+    local -a embedding_args=()
+    if (( cache_embeddings )); then embedding_args+=(--cache-embeddings); fi
+    local -a mlp=(--config config/mlp.yaml --data-dir "$prepared"
+                  --output-dir "$job/mlp" --seed "$seed" --device "$device")
     local -a train_args
     if [[ ! -f $job/mlp/results.json ]]; then
         train_args=(-m MLP.train "${mlp[@]}")
@@ -58,7 +69,7 @@ train_seed() {
     if [[ ! -d $job/ae/pretrain ]]; then
         stage="$job/ae/pretrain.partial"
         train_args=(-m autoencoder.pretrain --data-dir "$prepared" --output-dir "$stage"
-                    --config configs/ae_pretrain.yaml --seed "$seed" --device cuda --batch-size "$ae_batch")
+                    --config config/ae_pretrain.yaml --seed "$seed" --device "$device" --batch-size "$ae_batch")
         if [[ -f $stage/last.pt ]]; then
             train_args+=(--resume)
         elif [[ -e $stage ]]; then
@@ -69,24 +80,32 @@ train_seed() {
     fi
     if [[ ! -d $job/ae/probe ]]; then
         stage=$(mktemp -d "$job/ae/probe.partial.XXXXXX")
-        "${python[@]}" -m autoencoder.probe train --cache-embeddings --data-dir "$prepared" --output-dir "$stage" \
-            --config configs/ae_probe.yaml --pretrained "$job/ae/pretrain/best.pt" --seed "$seed" --device cuda
+        "${python[@]}" -m autoencoder.probe train "${embedding_args[@]}" --data-dir "$prepared" --output-dir "$stage" \
+            --config config/ae_probe.yaml --pretrained "$job/ae/pretrain/best.pt" --seed "$seed" --device "$device"
         mv "$stage" "$job/ae/probe"
     fi
     if [[ ! -f $job/ae/test.json ]]; then
         stage=$(mktemp -d "$job/ae/score.partial.XXXXXX")
         "${python[@]}" -m autoencoder.probe evaluate --data-dir "$prepared" \
-            --checkpoint "$job/ae/probe/best.pt" --split test --device cuda --output "$stage/test.json"
+            --checkpoint "$job/ae/probe/best.pt" --split test --device "$device" --output "$stage/test.json"
         mv "$stage/test.json" "$job/ae/test.json"
         rmdir "$stage"
     fi
 
     if [[ ! -f $job/jepa/results.json ]]; then
-        train_args=(-m T_JEPA.run_JEPA --prepared-dir "$prepared" --output-dir "$job/jepa"
-                    --seed "$seed" --device cuda --pretrain-epochs 3 --finetune-epochs 8 --patience 3
-                    --cache-embeddings --batch-size "$jepa_batch")
-        if [[ -d $job/jepa ]]; then train_args+=(--resume); fi
-        "${python[@]}" "${train_args[@]}"
+        "${python[@]}" - "$out/run.json" "$prepared" "$job/jepa" "$seed" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from scripts.meluxina_run import jepa_config
+from T_JEPA.run_JEPA import JepaPipelineRunner
+
+manifest, prepared, output = map(Path, sys.argv[1:4])
+settings = json.loads(manifest.read_text())["effective_settings"]
+config = jepa_config(settings, prepared, output, int(sys.argv[4]))
+JepaPipelineRunner(config).run(resume=output.is_dir())
+PY
     fi
 }
 
@@ -115,6 +134,18 @@ if (( $# )); then
     echo "Usage: sbatch [Slurm options] submit_meluxina.sh [--smoke|--benchmark]" >&2
     exit 2
 fi
+if (( ! smoke && ! benchmark )); then
+    # The recorded commit must identify the code that produces the final scores.
+    source_changes=$(git status --porcelain --untracked-files=all)
+    if [[ -n $source_changes ]]; then
+        echo "Commit your changes before submitting a full run." >&2
+        exit 1
+    fi
+    if ! cmp -s "${BASH_SOURCE[0]}" submit_meluxina.sh; then
+        echo "The submitted launcher differs from the current checkout. Resubmit from the intended revision." >&2
+        exit 1
+    fi
+fi
 mkdir -p "$out"
 exec 9>"$out/.job.lock"
 flock -n 9 || { echo "Cannot lock $out for this job" >&2; exit 1; }
@@ -123,7 +154,7 @@ uv sync --locked --no-dev
 if (( smoke )); then
     seeds=(42)
 else
-    seed_list=$("${python[@]}" -c 'import yaml; print(*yaml.safe_load(open("configs/ae_comparison.yaml"))["final"])')
+    seed_list=$("${python[@]}" -c 'import yaml; print(*yaml.safe_load(open("config/ae_comparison.yaml"))["final"])')
     read -r -a seeds <<< "$seed_list"
 fi
 srun_args=(--nodes=1 --ntasks="$SLURM_NTASKS" --cpus-per-task="$SLURM_CPUS_PER_TASK" --gpus-per-task=1)
@@ -198,7 +229,7 @@ PY
 fi
 
 # Keep resubmissions on the same code, settings and prepared splits.
-"${python[@]}" - "$out" "$prepared" "$ae_batch" "$jepa_batch" "${seeds[@]}" <<'PY'
+"${python[@]}" - "$out" "$prepared" "$ae_batch_override" "$jepa_batch_override" "$smoke" "${seeds[@]}" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -208,19 +239,25 @@ import sys
 import pyarrow.parquet as pq
 from processing.prepared_files import check_labeled_pair
 from processing.preprocessor import FullPreprocessor
+from scripts.meluxina_run import load_run_settings
 
 out, data = map(Path, sys.argv[1:3])
 FullPreprocessor.load(data / "preprocessor.json")
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-paths = [Path("submit_meluxina.sh"), Path("uv.lock"), Path("configs/mlp.yaml"),
-         Path("configs/ae_pretrain.yaml"), Path("configs/ae_probe.yaml")]
+paths = [Path("submit_meluxina.sh"), Path("uv.lock"), Path("config/mlp.yaml"),
+         Path("config/ae_pretrain.yaml"), Path("config/ae_probe.yaml"),
+         Path("config/ae_comparison.yaml"), Path("config/t-jepa.yaml")]
+effective_settings = load_run_settings(sys.argv[3], sys.argv[4])
 run = {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-       "settings": {str(path): digest(path) for path in paths},
+       "mode": "smoke" if sys.argv[5] == "1" else "full",
+       "settings": {path.as_posix(): digest(path) for path in paths},
+       "effective_settings": effective_settings,
        "preprocessor_hash": digest(data / "preprocessor.json"),
-       "ae_batch": int(sys.argv[3]), "jepa_batch": int(sys.argv[4]),
-       "seeds": list(map(int, sys.argv[5:])), "splits": {}}
+       "ae_batch": effective_settings["ae_pretrain"]["batch_size"],
+       "jepa_batch": effective_settings["t_jepa"]["batch_size"],
+       "seeds": list(map(int, sys.argv[6:])), "splits": {}}
 counts = json.loads((data / "preparation.json").read_text())["counts"]
 for split in ("train", "validation", "test"):
     features = pq.read_metadata(data / f"{split}_features.parquet")

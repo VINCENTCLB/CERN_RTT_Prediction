@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from T_JEPA.batch_JEPA import new_pair_metadata
-from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
+from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner, main
 
 
 from processing.preprocessor import FullPreprocessor
@@ -85,6 +85,41 @@ def _write_synthetic_prepared_cache(cache_dir: Path) -> None:
         encoding="utf-8",
     )
 
+def test_default_command_leaves_test_files_unopened(tmp_path: Path, monkeypatch):
+    prep_dir = tmp_path / "prepared"
+    out_dir = tmp_path / "run_out"
+    _write_synthetic_prepared_cache(prep_dir)
+    (prep_dir / "test_features.parquet").write_bytes(b"sealed")
+    (prep_dir / "test_targets.parquet").write_bytes(b"sealed")
+    monkeypatch.setattr("T_JEPA.run_JEPA.JepaPlotter", lambda _: None)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_JEPA",
+            "--prepared-dir",
+            str(prep_dir),
+            "--output-dir",
+            str(out_dir),
+            "--device",
+            "cpu",
+            "--batch-size",
+            "4",
+            "--pretrain-epochs",
+            "1",
+            "--finetune-epochs",
+            "1",
+        ],
+    )
+
+    main()
+
+    results = json.loads((out_dir / "results.json").read_text(encoding="utf-8"))
+    assert "validation" in results
+    assert "test" not in results
+    assert "test" not in results["rows"]
+
+
 def test_final_evaluation_uses_best_checkpoint_not_last(tmp_path: Path, monkeypatch) -> None:
     prep_dir = tmp_path / "prepared"
     out_dir = tmp_path / "run_out"
@@ -101,8 +136,18 @@ def test_final_evaluation_uses_best_checkpoint_not_last(tmp_path: Path, monkeypa
         head_lr=0.5,
         device="cpu",
         save_plots=False,
+        include_test=True,
     )
     runner = JepaPipelineRunner(cfg)
+    original_finetune = runner.finetune
+
+    def finetune_without_test(*args, **kwargs):
+        assert "test" not in runner.loaders
+        result = original_finetune(*args, **kwargs)
+        assert "test" not in runner.loaders
+        return result
+
+    monkeypatch.setattr(runner, "finetune", finetune_without_test)
 
     # Make epoch 1 score better on validation than epoch 2 so best.pt != last.pt
     val_maes = iter([1.0, 999.0])

@@ -61,11 +61,11 @@ def main():
     parser.add_argument("--data-dir", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument(
-        "--encoder", type=Path, default=Path("configs/ae_pretrain.yaml")
+        "--encoder", type=Path, default=Path("config/ae_pretrain.yaml")
     )
-    parser.add_argument("--probe", type=Path, default=Path("configs/ae_probe.yaml"))
+    parser.add_argument("--probe", type=Path, default=Path("config/ae_probe.yaml"))
     parser.add_argument(
-        "--comparison", type=Path, default=Path("configs/ae_comparison.yaml")
+        "--comparison", type=Path, default=Path("config/ae_comparison.yaml")
     )
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     mode = parser.add_mutually_exclusive_group(required=True)

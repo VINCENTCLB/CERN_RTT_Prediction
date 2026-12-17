@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from MLP.experiments.sample import SampleExperiment, plot_curves
 
+from experiments.mlp.sample import SampleExperiment, plot_curves
 
 TRIALS = (
     ("none", 0.0, 0.0),

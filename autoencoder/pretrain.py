@@ -1,4 +1,4 @@
-"""Pretrain on the feature-only files produced by the shared MLP pipeline."""
+"""Pretrain on the feature-only files produced by shared data preparation."""
 
 import argparse
 import hashlib
@@ -10,10 +10,10 @@ import torch
 import yaml
 
 from autoencoder.model import MaskedAutoencoder
+from processing.feature_batches import read_features
 from processing.prepared_files import check_split
 from processing.preprocessor import FullPreprocessor
 from processing.training import progress, restore_pretraining, save_pretraining
-from tiny_jepa.run import read_features
 
 
 def reconstruction_epoch(model, path, config, kwargs, device, optimizer=None):
@@ -137,7 +137,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--config", type=Path, default=Path("configs/ae_pretrain.yaml"))
+    parser.add_argument("--config", type=Path, default=Path("config/ae_pretrain.yaml"))
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--resume", action="store_true")

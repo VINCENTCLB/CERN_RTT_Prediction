@@ -5,8 +5,7 @@ import csv
 import json
 from pathlib import Path
 
-from MLP.experiments.sample import SampleExperiment, plot_curves
-
+from experiments.mlp.sample import SampleExperiment, plot_curves
 
 PREFIX_PAIRS = ((8, 24), (16, 24), (24, 24), (16, 32),
                 (16, 48), (24, 48), (32, 64))

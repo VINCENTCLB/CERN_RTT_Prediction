@@ -5,7 +5,7 @@ Run from the repository root with Python 3.12 and uv. Install the local Ruff hoo
 ~~~sh
 uv sync --locked
 uv run --locked pre-commit install
-uv run --locked python -m unittest discover -s tests -p 'test_autoencoder*.py'
+uv run --locked python -m pytest -q tests -k autoencoder
 ~~~
 
 Use the output of the shared MLP preparation pipeline. The required files are
@@ -15,7 +15,7 @@ The data reader loads only the feature files and checks their stored split names
 selects flows with usable labels, which affects the population studied.
 
 ~~~sh
-uv run --locked python -m autoencoder.pretrain --config configs/ae_pretrain.yaml --data-dir data/full_mlp_16_24 --output-dir data/ae-pretrain-42 --seed 42
+uv run --locked python -m autoencoder.pretrain --config config/ae_pretrain.yaml --data-dir data/full_mlp_16_24 --output-dir data/ae-pretrain-42 --seed 42
 ~~~
 
 Each flow has 7 categorical tokens followed by 8 numerical tokens. At the default

@@ -6,7 +6,7 @@ This sweep extends the multi-seed runner in `T_JEPA.sweep` on main. Run it from 
 
 Set `data/paired` to the cache used by the other baselines. It must have `preprocessor.json`, `train_features.parquet`, `train_targets.parquet`, `validation_features.parquet` and `validation_targets.parquet`. Choose a new output directory. The sweep leaves any test files unopened.
 
-Each feature and target pair must share the same `pair_id` and `split` in the Parquet metadata. If you have an earlier cache without these fields, regenerate it with the [current preparation pipeline](jepa_sweep.md#starting-from-raw-data). Reuse that one cache for all cells. The summary and plot reject missing or inconsistent validation pair IDs.
+Each feature and target pair must share the same `pair_id` and `split` in the Parquet metadata. If you have an earlier cache without these fields, regenerate it with the [current preparation pipeline](t-jepa-learning-rate-sweep.md#starting-from-raw-data). Reuse that one cache for all cells. The summary and plot reject missing or inconsistent validation pair IDs.
 
 ```bash
 uv run --locked python -m T_JEPA.architecture_sweep \
@@ -32,5 +32,5 @@ Both checkpoint selection and architecture comparison use the validation split. 
 ## Run the focused tests
 
 ```bash
-uv run --locked --with pytest python -m pytest -q tests/test_jepa_architecture.py
+uv run --locked python -m pytest -q tests/test_jepa_architecture.py
 ```

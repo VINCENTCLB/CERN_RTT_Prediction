@@ -16,9 +16,9 @@ The Firefly student flow dataset contains **67,244,519 reconstructed network flo
   * Allowed inputs: start-event metadata (`meta.src_ip`, `meta.dst_ip`, `meta.src_port`, `meta.dst_port`, `meta.protocol`, `meta.ip_version`, `meta.application`, `meta.experiment_name`, `meta.activity_id`, `meta.syslog.hostname`) and UTC time features from `flow_start` (`hour_utc`, `day_of_week_utc`), plus `start_rtt` once available. The current prepared feature set omits CRIC names and ASNs.
   * Forbidden inputs: `end_rtt`, `delta_rtt`, `flow_end`, derived flow duration, `endpoints_match`, `endpoints_reversed`, `start_fields_match`, and `flow_id` (identifier only).
 * **Phase split usage**
-  * Phase 1 (Pretraining): Uses `train` (and optionally a validation slice for monitoring latent loss and collapse metrics) without requiring `delta_rtt` labels; never touches `test`.
+  * Phase 1 (Pretraining): Uses training features and can monitor latent loss on validation features. The pretraining loop uses feature columns only.
   * Phase 2 (Downstream $\Delta\text{RTT}$ Probing / Fine-Tuning): Trains on `train` with `delta_rtt` targets and uses `validation` for tuning, overfitting checks, checkpoint selection, and early stopping.
-  * Phase 3 (Final Evaluation): Evaluates the validation-selected checkpoint once on held-out `test` alongside `validation` and naive baselines.
+  * Phase 3 (Final Evaluation): Loads the validation-selected checkpoint and reports validation scores and baselines. With `--evaluate-test`, it then scores the held-out split.
 
 ---
 
@@ -29,7 +29,7 @@ The Firefly student flow dataset contains **67,244,519 reconstructed network flo
 * **`FullPreprocessor` (`processing/preprocessor.py`)**: Fits quartiles (`approx_quantile`) and distinct category vocabularies strictly on `WHERE split = 'train'`, reserves `0` for `<MISSING>` (`isna()`) and `1` for `<UNK>` (`category_sizes() = len(vocab) + 2`), transforms batches into `float32` numeric arrays (`(x - median) / scale`) and `int64` category arrays, stores `target_center` and `target_scale`, and persists state to `preprocessor.json`.
 * **`prepare.py` (`FullDataPreparation`)**: Builds full eligible split caches (`source.parquet`, `preprocessor.json`, `preparation.json`, and `{split}_features.parquet` + `{split}_targets.parquet` for `train`, `validation`, and `test`).
 * **`prepare_sample.py` (`prepare_sample`)**: Uses DuckDB hash pre-filtering, `splits.json` windows, and eligibility rules to create deterministic `train.parquet`, `validation.parquet`, and `sample.json` subsets (retaining raw IP and metadata columns) for fast debugging and prototyping.
-* **`batch_JEPA.py` / `batch_JEPA_2.py` (`LabeledBatches`)**: Streams `{split}_features.parquet` (and optionally `{split}_targets.parquet` when `include_targets=True`) across row groups with optional shuffling, checking schemas, row counts, row-group counts, `row_id` alignment, finite values, and category bounds.
+* **`batch_JEPA.py` (`LabeledBatches`)**: Streams `{split}_features.parquet` (and optionally `{split}_targets.parquet` when `include_targets=True`) across row groups with optional shuffling, checking schemas, row counts, row-group counts, `row_id` alignment, finite values, and category bounds.
 
 ---
 
@@ -42,7 +42,7 @@ Tabular flow records are unordered columns rather than 2D image patches, so 2D v
 * **Disjoint context & target masks**: Each sample gets visible context column indices (`ctx_masks`) and masked target column indices (`tgt_masks`).
 * **Predictor (`NetFlowTPredictor`)**: Projects encoder tokens into `predictor_embed_dim`, attaches positional/column embeddings for context and masked target positions, concatenates learnable `mask_token` queries for target positions, runs Transformer blocks (`Block`), applies `predictor_norm`, slices the predicted target tokens, and projects back to `embed_dim`.
 
-### How `JEPA` (`JEPA.py` / `JEPA_2.py`) Runs Each Phase
+### How `JEPA` Runs Each Phase
 1. **Phase 1 — Self-supervised pretraining (`pretrain_step` + `update_target_encoder`)**:
    * Runs `target_encoder` (`copy.deepcopy(context_encoder)`, `requires_grad = False`, `eval()`) with `masks=None` under `torch.no_grad()` over all start-event tokens and gathers `z_tgt` at `tgt_masks`.
    * Runs `context_encoder` with gradients on `ctx_masks` to get `z_ctx`, predicts `z_pred = predictor(z_ctx, ctx_masks, tgt_masks)`, optionally LayerNorm-normalizes `z_pred` and `z_tgt`, computes `smooth_l1`, `mse`, or `l1` loss, updates `context_encoder` + `predictor` via optimizer, and updates `target_encoder` via EMA: $\bar{\theta} \leftarrow \tau\bar{\theta} + (1-\tau)\theta$ (with optional cosine annealing from `ema_tau` to `ema_tau_end`).
@@ -83,13 +83,23 @@ still be used for scoring. Continuing training from them requires a new run.
 
 ## 5. Commands to Run the Full Pipeline
 
-Run all commands from the repository root
-Step 1 needs to be done only once by preprocess settings, since the data need to be preprocessed one time, after that its stored in the path/to/prepared/full
+Run these commands from the repository root for an example T-JEPA run. Prepare
+the cache once for each preprocessing setup. The standalone runner leaves the
+prepared test files unopened by default. Use the [validation-only sweep](t-jepa-learning-rate-sweep.md)
+to compare settings. Add `--evaluate-test` to a final run to open and score the
+held-out split after selecting the best checkpoint on validation. The MeluXina
+launcher enables test evaluation through `t_jepa.include_test` in [config/t-jepa.yaml](../config/t-jepa.yaml).
+
+The standalone command defaults to batches of 1,024, two pretraining epochs,
+and up to two probe epochs. The example below overrides those settings. The
+reported four-seed run used batches of 1,024, three pretraining epochs, and up
+to eight probe epochs. Use the [MeluXina launcher](../README.md#meluxina) for
+the final settings.
 
 ```bash
 # Step 1: Prepare full train, validation, and test Parquet files + preprocessor.json + preparation.json
-python -m MLP.prepare --dataset-dir path\to\student_dataset --output-dir path\to\prepared_full
+python -m MLP.prepare --dataset-dir student_dataset --output-dir data/prepared_full
 
 # Step 2: Run full JEPA workflow (Phase 1 pretraining -> Phase 2 fine-tuning/val -> Phase 3 test eval + plots)
-python -m T_JEPA.run_JEPA --prepared-dir path\to/prepared_full --output-dir runs/jepa_full_run --full-prep --batch-size 4096 --seed 42 --patience 3 --encoder-depth 2 --predictor-embed-dim 48 --predictor-depth 2 --predictor-num-heads 4 --head-hidden-dim 128 --pretrain-epochs 5 --pretrain-lr 1e-3 --pretrain-weight-decay 0.0 --context-ratio 0.6 --target-ratio 0.4 --ema-tau 0.996 --ema-tau-end 0.999 --loss-type smooth_l1 --huber-beta 1.0 --finetune-epochs 8 --head-lr 1e-3 --encoder-lr 1e-4 --finetune-weight-decay 0.0
+python -m T_JEPA.run_JEPA --prepared-dir data/prepared_full --output-dir runs/jepa_full_run --full-prep --batch-size 4096 --seed 42 --patience 3 --encoder-depth 2 --predictor-embed-dim 48 --predictor-depth 2 --predictor-num-heads 4 --head-hidden-dim 128 --pretrain-epochs 5 --pretrain-lr 1e-3 --pretrain-weight-decay 0.0 --context-ratio 0.6 --target-ratio 0.4 --ema-tau 0.996 --ema-tau-end 0.999 --loss-type smooth_l1 --huber-beta 1.0 --finetune-epochs 8 --head-lr 1e-3 --encoder-lr 1e-4 --finetune-weight-decay 0.0
 ```

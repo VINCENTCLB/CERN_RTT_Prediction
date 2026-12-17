@@ -22,7 +22,7 @@ class JEPA(nn.Module):
     - ema_tau: EMA momentum factor for target_encoder update (default 0.996)
     - ema_tau_end: final EMA momentum factor for cosine annealing (default None, no annealing)
     - total_steps: total training steps for cosine annealing (default None, no annealing)
-    - loss_type: loss function for latent prediction ('smooth_l1' or 'mse')
+    - loss_type: latent prediction loss (`smooth_l1`, `mse`, or `l1`)
     - huber_beta: beta parameter for smooth L1 loss (default 1.0)
     - normalize_targets: whether to layer-normalize latents before loss (default True)
     - head_hidden_dim: hidden dimension for downstream regression head (default 128)
@@ -69,7 +69,6 @@ class JEPA(nn.Module):
             param.requires_grad = False # never updated via backprop, only via EMA update
 
         # JEPA training & loss hyperparameters
-        # TODO: possible to use MAE or MSE loss ?
         self.ema_tau = ema_tau
         self.ema_tau_end = ema_tau_end if ema_tau_end is not None else ema_tau
         self.total_steps = total_steps

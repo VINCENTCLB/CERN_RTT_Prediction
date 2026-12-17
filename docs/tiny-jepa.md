@@ -5,30 +5,30 @@ This is an exploratory, bounded implementation of the proposed pipeline. It read
 ## Setup
 
 Use Python 3.12 and run the commands from the repository root. 
-The versions in `requirements-kora.txt` were used for the sample run. The input directory must contain the released `flows.parquet` and `splits.json` files; do not upload the dataset to the repository.
+The versions in `requirements.txt` were used for the sample run. The input directory must contain the released `flows.parquet` and `splits.json` files; do not upload the dataset to the repository.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-kora.txt
+python -m pip install -r requirements.txt
 ```
 
 Choose a new output directory outside the source dataset. Paths in these examples are placeholders:
 
 ```bash
-python -m tiny_jepa.prepare \
+python -m experiments.tiny_jepa.prepare \
   --dataset-dir /path/to/student_dataset \
   --output-dir /path/to/new_processed_sample \
   --fit-rows 1024 --train-rows 1024 --validation-rows 256 \
   --batch-size 128 --hash-threshold 20 --seed 42
 
-python -m tiny_jepa.run \
+python -m experiments.tiny_jepa.run \
   --data-dir /path/to/new_processed_sample \
   --output-dir /path/to/new_model_results \
   --epochs 3 --head-epochs 8 --batch-size 128 --seed 42
 ```
 
-Add `--save-model` to the second command to save a local checkpoint. Use a new results directory for each run. `tiny_jepa.prepare` refuses to overwrite its existing outputs. Run the tests with `python -m unittest discover -s tests -v`.
+Add `--save-model` to the second command to save a local checkpoint. Use a new results directory for each run. `experiments.tiny_jepa.prepare` refuses to overwrite its existing outputs. See the [project test instructions](../README.md#set-up-and-test-locally).
 
 ## Data and preprocessing
 
@@ -60,12 +60,12 @@ The generated directory contains:
 * `preparation.json`: preparation choices and candidate eligibility counts.
 * `train_eligibility_by_site_application.csv` and `validation_eligibility_by_site_application.csv`: candidate eligibility counts by labeled site side, site, application and outcome; null indicators distinguish missing values.
 * `train_ssl_features.parquet`: inputs for self-supervised pretraining.
-* `train_features.parquet`, `validation_features.parquet` and their corresponding `*_targets.parquet` store separate model inputs and supervised labels. The reader checks their split, shared preparation ID and row alignment. Regenerate older prototype caches with `tiny_jepa.prepare` to add these identifiers.
+* `train_features.parquet`, `validation_features.parquet` and their corresponding `*_targets.parquet` store separate model inputs and supervised labels. The reader checks their split, shared preparation ID and row alignment. Regenerate older prototype caches with `experiments.tiny_jepa.prepare` to add these identifiers.
 
 Keep the generated data, preprocessing state, checkpoints and site/application audit results local unless their disclosure has been cleared for the project. Aggregation alone does not establish that the site-level report is suitable for public upload.
 
 ## Model and sample results
 
-`tiny_jepa/model.py` tokenizes individual numerical and categorical fields. A context encoder sees unmasked tokens; a predictor estimates the masked target embeddings, produced by a target encoder updated by exponential moving average. A frozen context encoder and a small trained regression head then predict delta RTT. The model does not reproduce T-JEPA's full architecture and includes no explicit anti-collapse regularizer. The logged embedding standard deviation is only one rough diagnostic and cannot rule out partial collapse.
+`experiments/tiny_jepa/model.py` tokenizes individual numerical and categorical fields. A context encoder sees unmasked tokens; a predictor estimates the masked target embeddings, produced by a target encoder updated by exponential moving average. A frozen context encoder and a small trained regression head then predict delta RTT. The model does not reproduce T-JEPA's full architecture and includes no explicit anti-collapse regularizer. The logged embedding standard deviation is only one rough diagnostic and cannot rule out partial collapse.
 
 `results.json` records SSL training diagnostics and validation MAE and RMSE for zero predicted change, the training-median delta and the frozen-model probe. A run on this small capped scan-order sample with limited training is an integration check, not evidence of generalization or model superiority. Evaluate meaningful comparisons across representative samples and multiple seeds. Physical RTT units remain unverified, and the test partition is reserved for later evaluation.

@@ -1,0 +1,31 @@
+device: cuda
+cache_embeddings: true
+t_jepa:
+  batch_size: 1024
+  patience: 3
+  max_eval_train_batches: 128
+  save_plots: true
+  encoder_variant: tiny
+  encoder_depth: 2
+  predictor_embed_dim: 48
+  predictor_depth: 2
+  predictor_num_heads: 4
+  head_hidden_dim: 128
+  pretrain_epochs: 3
+  pretrain_lr: 0.001
+  pretrain_weight_decay: 0.0
+  context_ratio: 0.6
+  target_ratio: 0.4
+  ema_tau: 0.996
+  ema_tau_end: 0.999
+  loss_type: smooth_l1
+  huber_beta: 1.0
+  normalize_targets: true
+  log_collapse_every: 10
+  finetune_epochs: 8
+  head_lr: 0.001
+  encoder_lr: 0.0001
+  finetune_weight_decay: 0.0
+  freeze_encoder: true
+  use_target_encoder: true
+  include_test: true

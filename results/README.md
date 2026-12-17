@@ -4,7 +4,7 @@ Use the **full test set** for the main performance table. The **validation pilot
 
 | Report section | Results | Scope |
 | --- | --- | --- |
-| Predictive performance | [Full-test status and submission notes](full-test/README.md) | 10,086,493 eligible test flows in the draft |
+| Predictive performance | [Final held-out test results](full-test/README.md) | 10,086,493 eligible test flows per run, four seeds |
 | Preliminary experiments | [14 Dec pilot](pilot-2026-12-14/README.md) · [LaTeX table](pilot-2026-12-14/table.tex) | 1,024 training and 256 validation flows |
 | Earlier architecture and learning-rate experiments | [13 Dec archive](archive-2026-12-13/README.md) | Earlier sample and training code, before [PR #21](https://github.com/VINCENTCLB/CERN_RTT_Prediction/pull/21) |
 
@@ -18,7 +18,7 @@ On this sample, the supervised MLP had the lowest MAE for each of the three seed
 | Masked autoencoder | 2.191 ± 0.076 | 6.082 ± 0.040 |
 | T-JEPA, 96 dimensions and 2 layers | 2.268 ± 0.057 | 5.978 ± 0.030 |
 
-Values are means ± sample standard deviations over seeds 42, 43 and 44 on the same validation flows. Checkpoint selection also used this split. These estimates describe a small CPU experiment, so the full-test ranking remains open.
+Values are means ± sample standard deviations over seeds 42, 43 and 44 on the same validation flows. Checkpoint selection also used this split. See the [held-out results](full-test/README.md) for the full-data comparison.
 
 ![Validation MAE and RMSE by model and seed](pilot-2026-12-14/comparison.png)
 

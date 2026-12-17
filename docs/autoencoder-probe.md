@@ -1,11 +1,11 @@
 # Predicting delta RTT with a frozen encoder
 
-Start with the [pretraining setup](ae_pretrain.md). For each train or validation
+Start with the [pretraining setup](autoencoder-pretraining.md). For each train or validation
 split, provide matching `*_features.parquet` and `*_targets.parquet` files plus
 the same training-fitted `preprocessor.json`. The model mean-pools the unmasked
 encoder outputs and fits a regression head to the scaled delta RTT with L1 loss.
 The best probe is selected using validation MAE in the original RTT units.
-Patience in `configs/ae_probe.yaml` counts consecutive epochs without improvement.
+Patience in `config/ae_probe.yaml` counts consecutive epochs without improvement.
 
 ## One job per seed
 
@@ -14,7 +14,7 @@ probing together. The second is the alternative when a pretrained checkpoint alr
 
 ~~~sh
 uv run --locked python -m autoencoder.experiment --data-dir data/full_mlp_16_24 --output-dir data/ae-job-42 --seed 42 --device cpu
-uv run --locked python -m autoencoder.probe train --data-dir data/full_mlp_16_24 --pretrained data/ae-pretrain-42/best.pt --output-dir data/ae-head-42 --config configs/ae_probe.yaml --seed 42
+uv run --locked python -m autoencoder.probe train --data-dir data/full_mlp_16_24 --pretrained data/ae-pretrain-42/best.pt --output-dir data/ae-head-42 --config config/ae_probe.yaml --seed 42
 ~~~
 
 Each joint run saves both checkpoints, settings and validation metrics under
@@ -30,7 +30,7 @@ The search uses validation RTT MAE, varying encoder embedding dimension and
 sharing the sampled learning rate, hidden width and weight decay between the two
 stages. Reuse the selected settings with `--encoder data/ae-search/best_pretrain.yaml`
 and `--probe data/ae-search/best_probe.yaml`. The pilot and final seed lists in
-`configs/ae_comparison.yaml` are proposals to align with other models. Launch
+`config/ae_comparison.yaml` are proposals to align with other models. Launch
 one job per seed on the cluster. A local `--seeds final` loop trains and selects
 four models using training and validation files.
 

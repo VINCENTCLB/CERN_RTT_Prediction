@@ -9,7 +9,8 @@ import torch
 import yaml
 
 from autoencoder import pretrain, probe
-from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner
+from T_JEPA.config import JepaExperimentConfig
+from T_JEPA.run_JEPA import JepaPipelineRunner
 
 
 def benchmark(data, output, train_rows, validation_rows, device):
@@ -23,8 +24,8 @@ def benchmark(data, output, train_rows, validation_rows, device):
         device=device,
     )
     prepared = JepaPipelineRunner(pilot).prepare_cache()
-    ae = yaml.safe_load(Path("configs/ae_pretrain.yaml").read_text())
-    head = yaml.safe_load(Path("configs/ae_probe.yaml").read_text())
+    ae = yaml.safe_load(Path("config/ae_pretrain.yaml").read_text())
+    head = yaml.safe_load(Path("config/ae_probe.yaml").read_text())
     with (output / "benchmark.csv").open("x", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(

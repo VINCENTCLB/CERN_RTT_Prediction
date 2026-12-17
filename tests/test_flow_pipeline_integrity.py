@@ -7,16 +7,21 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import torch
+from test_full_mlp import flow
 
 from autoencoder import pretrain, probe
 from autoencoder.compare import compare
-from MLP.experiments.sample import load_split
+from experiments.mlp.sample import load_split
+from experiments.tiny_jepa import prepare as tiny_prepare
+from experiments.tiny_jepa import run as tiny_run
 from MLP.prepare import FullDataPreparation
 from processing.preprocessor import FullPreprocessor
 from T_JEPA.JEPA import JEPA
-from T_JEPA.run_JEPA import JepaExperimentConfig, JepaPipelineRunner, default_disjoint_mask_sampler
-from test_full_mlp import flow
-from tiny_jepa import prepare as tiny_prepare, run as tiny_run
+from T_JEPA.run_JEPA import (
+    JepaExperimentConfig,
+    JepaPipelineRunner,
+    default_disjoint_mask_sampler,
+)
 
 
 @pytest.fixture
@@ -114,7 +119,11 @@ def test_frozen_cache_preserves_batches_and_scores(cache, tmp_path):
             cache_embeddings=cached,
         )
         runner = jepa(
-            tmp_path / f"jepa-{cached}", cache, batch_size=2, cache_embeddings=cached
+            tmp_path / f"jepa-{cached}",
+            cache,
+            batch_size=2,
+            cache_embeddings=cached,
+            include_test=True,
         )
         results = runner.run()
         return [e["mae"] for e in scores["history"]] + [
@@ -269,12 +278,8 @@ def test_empty_test_cannot_report_perfect_scores(cache, tmp_path):
     summary = json.loads(path.read_text())
     summary["counts"]["test"] = 0
     path.write_text(json.dumps(summary))
-    try:
-        result = jepa(tmp_path / "run", cache).run()
-    except ValueError as error:
-        assert "test" in str(error).lower()
-    else:
-        assert result.get("test") is None, result["test"]
+    with pytest.raises(ValueError, match="[Tt]est"):
+        jepa(tmp_path / "run", cache, include_test=True).run()
 
 
 def test_target_receives_final_optimizer_step(cache, tmp_path):
@@ -403,14 +408,14 @@ def test_legacy_tiny_jepa_rejects_mixed_targets(raw, tmp_path, monkeypatch):
         if name == second:
             change_held_out_rows(raw)
         monkeypatch.setattr(sys, "argv", [
-            "tiny_jepa.prepare", "--dataset-dir", str(raw), "--output-dir", str(name),
+            "experiments.tiny_jepa.prepare", "--dataset-dir", str(raw), "--output-dir", str(name),
             "--fit-rows", "8", "--train-rows", "8", "--validation-rows", "3",
             "--batch-size", "8", "--hash-threshold", "1000",
         ])
         tiny_prepare.main()
     shutil.copyfile(second / "validation_targets.parquet", first / "validation_targets.parquet")
     monkeypatch.setattr(sys, "argv", [
-        "tiny_jepa.run", "--data-dir", str(first), "--output-dir", str(tmp_path / "tiny-run"),
+        "experiments.tiny_jepa.run", "--data-dir", str(first), "--output-dir", str(tmp_path / "tiny-run"),
         "--epochs", "1", "--head-epochs", "1", "--batch-size", "8",
     ])
     with pytest.raises(ValueError):

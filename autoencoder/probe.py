@@ -13,7 +13,8 @@ import yaml
 from torch import nn
 
 from autoencoder.model import MaskedAutoencoder
-from MLP.batches import LabeledBatches
+from processing.batches import LabeledBatches
+from processing.metrics import RegressionErrors
 from processing.preprocessor import FullPreprocessor
 from processing.training import FrozenBatches, progress
 
@@ -56,22 +57,14 @@ def _embedding(model, numbers, categories, device):
 @torch.no_grad()
 def _score(data, model, head, prep, batch_size, device):
     head.eval()
-    absolute = squared = 0.0
+    errors = RegressionErrors()
     for numbers, categories, labels in progress(
         data.batches(batch_size), data.count, "AE scoring"
     ):
         embedding = _embedding(model, numbers, categories, device)
         scaled = head(embedding).squeeze(-1).cpu().numpy().astype(np.float64)
-        errors = scaled * prep.target_scale + prep.target_center - labels
-        absolute += float(np.abs(errors).sum())
-        squared += float(np.square(errors).sum())
-    if not math.isfinite(squared):
-        raise ValueError("Non-finite RTT errors")
-    return {
-        "mae": absolute / data.count,
-        "rmse": math.sqrt(squared / data.count),
-        "rows": data.count,
-    }
+        errors.add(scaled * prep.target_scale + prep.target_center, labels)
+    return {**errors.compute("probe evaluation"), "rows": errors.rows}
 
 
 def train(
