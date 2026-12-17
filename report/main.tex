@@ -204,7 +204,7 @@ l_n = \begin{cases}
   we update the MLP head and the encoder (optionally).
 
 
-  \item \textbf{Inference:} From a valid input flow, we extract the representations of the features using the encoder and predict $\Delta\mathrm{RTT}$ with the MLP head.
+  \item \textbf{Inference:} From a valid input flow, we extract the representations of the features using the encoder and predict the scaled $\Delta\mathrm{RTT}$ with the MLP head.
 \end{itemize}
 During the pretraining and finetuning, we use the same training and validation splits to monitor representation collapse metrics, latent prediction loss and detect overfitting. For the inference, we use the test split to evaluate the performance of the model.
 
@@ -711,11 +711,15 @@ comparison used the width-96 encoder with two layers.
 Aurore: I used OpenAI Codex to help write and debug code. I also used
 it to revise this report and help formatting LaTeX
 figures. 
+
 Kora(Jiayi): I used Codex and Claude to assist with code 
 implementation and debugging, refine the wording of the report, and 
 improve LaTeX formatting.
 
+Vincent: I used Gemini to help write and debug code. I also used it for formatting laTeX formulas.
+
 \section{Ethical Considerations}
+Working on $\Delta\text{RTT}$ prediction using Firefly telemetry introduces multiple ethical risks across different dimensions: welfare (where model errors could lead to misrouted traffic and the exposed system could face adversarial attacks or misuse), fairness (with the potential for uneven accuracy or bias across IP versions, prefixes, ports, applications, experiments, or underrepresented network segments and hosts), privacy (as IP addresses, ports, timestamps, and enrichment metadata could allow the inference or leakage of endpoint, host, or user activity patterns even from flow telemetry), and sustainability (due to the compute energy, hardware and water footprint, and engineering effort required for pretraining  and multi-split runs across tens of millions of flows).
 \label{app:ethics}
 
 
