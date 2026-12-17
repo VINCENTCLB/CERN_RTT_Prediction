@@ -55,6 +55,17 @@ vocabularies on the training split, then applies the fitted state to validation
 and test. The cache contains `preprocessor.json`, `preparation.json`, and
 matched feature and target Parquet files for each split. [Cache and split guide](docs/t-jepa-pipeline.md)
 
+After eligibility filtering, the expected split sizes are:
+
+| Split | Number of flows |
+| --- | ---: |
+| Training | 46,678,966 |
+| Validation | 9,992,840 |
+| Test | 10,086,493 |
+
+These counts provide a consistency check when reproducing
+the reported experiments on the original Firefly dataset.
+
 ### Model training and evaluation
 
 | Model | Reproduction guide | Final settings |
@@ -104,6 +115,16 @@ When the job finishes, look in `data/meluxina-JOBID/`.
 - `report.csv` gives the mean and sample standard deviation of MAE and RMSE.
 - `per_seed.csv` gives the scores for each seed and split.
 - `run.json` records the Git revision, settings, seeds, and split metadata.
+
+The final comparison was recorded as MeluXina job `5578378`,
+using code revision `b99c8b7`. The experiment ran on four
+NVIDIA A100 GPUs (40 GB each) with PyTorch 2.15.0+cu132
+and took 2 h 34 min 56 s, including data preparation.
+
+The original execution log is available in
+[slurm-5578378.out](slurm-5578378.out).
+Minor numerical differences may occur across hardware
+and software environments.
 
 ### Model checkpoints
 
